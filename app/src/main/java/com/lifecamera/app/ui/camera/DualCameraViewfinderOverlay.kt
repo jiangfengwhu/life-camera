@@ -2,6 +2,8 @@ package com.lifecamera.app.ui.camera
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.provider.Settings
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
@@ -15,7 +17,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -35,6 +36,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -58,15 +60,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -88,12 +90,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.shaders.AgslRuntimeGuard
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.intellij.lang.annotations.Language
+import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -135,6 +141,19 @@ private val DualCapsuleSliderBorderBrush = Brush.verticalGradient(
         Color.Transparent,
     ),
 )
+private val DualHintCapsuleBackgroundBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xFFF7F2E9).copy(alpha = 0.90f),
+        Color(0xFFEBE3D5).copy(alpha = 0.86f),
+    ),
+)
+private val DualHintCapsuleBorderBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.68f),
+        Color(0xFFCBBBA4).copy(alpha = 0.36f),
+    ),
+)
+private val DualHintCapsuleInkColor = Color(0xFF1B1917)
 
 /** 仅用于单测观测组合与绘制/变换帧读值的零开销内部探针；生产环境恒为 null。 */
 internal var dualOverlayComposeProbe: ((String) -> Unit)? = null
@@ -145,6 +164,316 @@ internal var dualOverlayCapsuleSliderProbe: ((Float) -> Unit)? = null
 internal var dualOverlayPipShadowProbe: ((Float, Float) -> Unit)? = null
 internal var dualOverlayPipOpticsProbe: ((Float, Float, Float, Float) -> Unit)? = null
 internal var dualOverlayPipSwapScaleProbe: ((Float) -> Unit)? = null
+internal var dualOverlayPipAgslLensProbe: ((Float, Float, Boolean) -> Unit)? = null
+internal var dualOverlayPipHintAlphaProbe: ((Float) -> Unit)? = null
+
+/**
+ * 双摄画中画副窗 AGSL 蓝宝石光学镜片单帧 Uniform 规格（纯 Kotlin，零 Android 运行时依赖）：
+ * - [highlightAngleDeg]：陀螺仪驱动的蓝宝石高光角（减弱动效或热降级严格锁定 `0f` 度）；
+ * - [highlightAngleRad]：高光角弧度值（直接写入 AGSL `uHighlightAngleRad`）；
+ * - [glintOriginX] / [glintOriginY]：归一化蓝宝石镀膜反光锚点；
+ * - [glintAlpha] / [refractionRimAlpha]：外缘微弧蓝宝石光学反光与折射边缘强度；
+ * - [coatingTintPhase]：冷蓝蓝宝石镀膜（`0f`）与二段合拍暖琥珀镀膜（`1f`）平滑混色相位；
+ * - [isStaticLocked]：是否处于减弱动效或热降级静态锁定态。
+ */
+internal data class DualPipAgslLensUniforms(
+    val highlightAngleDeg: Float,
+    val highlightAngleRad: Float,
+    val glintOriginX: Float,
+    val glintOriginY: Float,
+    val glintAlpha: Float,
+    val refractionRimAlpha: Float,
+    val coatingTintPhase: Float,
+    val isStaticLocked: Boolean,
+)
+
+/**
+ * 双摄画中画副窗 AGSL 蓝宝石光学镜片纯 Kotlin 契约：
+ * - 统一管理 API 33+ AGSL 启用门槛、陀螺仪高光角映射与减弱动效 `0°` 静态锁定；
+ * - 全面防御 `NaN` / `Infinity` 与越界输入。
+ */
+internal object DualPipAgslLensContract {
+    const val MIN_AGSL_SDK_INT: Int = AgslRuntimeGuard.MIN_AGSL_SDK_INT
+    const val REDUCED_MOTION_HIGHLIGHT_ANGLE_DEG: Float = 0f
+    const val MAX_GYRO_HIGHLIGHT_ANGLE_DEG: Float = 36f
+    const val MAX_LENS_GLINT_ALPHA: Float = 0.24f
+    const val MAX_REFRACTION_RIM_ALPHA: Float = 0.14f
+    const val STATIC_GLINT_ORIGIN_X: Float = 0.26f
+    const val STATIC_GLINT_ORIGIN_Y: Float = 0.20f
+
+    fun computeLensUniforms(
+        gyroTiltX: Float,
+        gyroTiltY: Float,
+        dragLiftProgress: Float = 0f,
+        isCapturingStageTwo: Boolean = false,
+        isThermalGuard: Boolean = false,
+        isReducedMotion: Boolean = false,
+    ): DualPipAgslLensUniforms {
+        val staticLocked = isReducedMotion || isThermalGuard
+        val safeLift = if (dragLiftProgress.isFinite()) dragLiftProgress.coerceIn(0f, 1f) else 0f
+        val safeTiltX = if (staticLocked || !gyroTiltX.isFinite()) 0f else gyroTiltX.coerceIn(-1f, 1f)
+        val safeTiltY = if (staticLocked || !gyroTiltY.isFinite()) 0f else gyroTiltY.coerceIn(-1f, 1f)
+
+        val highlightAngleDeg = if (staticLocked) {
+            REDUCED_MOTION_HIGHLIGHT_ANGLE_DEG
+        } else {
+            (safeTiltX * 26f - safeTiltY * 14f)
+                .coerceIn(-MAX_GYRO_HIGHLIGHT_ANGLE_DEG, MAX_GYRO_HIGHLIGHT_ANGLE_DEG)
+        }
+        val highlightAngleRad = (highlightAngleDeg.toDouble() * PI / 180.0).toFloat()
+
+        val glintOriginX = if (staticLocked) {
+            STATIC_GLINT_ORIGIN_X
+        } else {
+            (STATIC_GLINT_ORIGIN_X + safeTiltX * 0.24f).coerceIn(0.14f, 0.86f)
+        }
+        val glintOriginY = if (staticLocked) {
+            STATIC_GLINT_ORIGIN_Y
+        } else {
+            (STATIC_GLINT_ORIGIN_Y + safeTiltY * 0.20f).coerceIn(0.14f, 0.86f)
+        }
+
+        val tiltMag = (hypot(safeTiltX.toDouble(), safeTiltY.toDouble()).toFloat() / 1.4142135f)
+            .coerceIn(0f, 1f)
+        val baseGlint = if (staticLocked) 0.145f else (0.165f + safeLift * 0.042f + tiltMag * 0.025f)
+        val glintAlpha = baseGlint.coerceIn(0f, MAX_LENS_GLINT_ALPHA)
+
+        val baseRefraction = if (staticLocked) 0.088f else (0.102f + safeLift * 0.024f + tiltMag * 0.014f)
+        val refractionRimAlpha = baseRefraction.coerceIn(0f, MAX_REFRACTION_RIM_ALPHA)
+
+        val coatingTintPhase = when {
+            isCapturingStageTwo -> 0.88f
+            staticLocked -> 0.14f
+            else -> (0.14f + safeLift * 0.18f + (safeTiltX * 0.5f + 0.5f) * 0.12f).coerceIn(0f, 0.65f)
+        }
+
+        return DualPipAgslLensUniforms(
+            highlightAngleDeg = highlightAngleDeg,
+            highlightAngleRad = highlightAngleRad,
+            glintOriginX = glintOriginX,
+            glintOriginY = glintOriginY,
+            glintAlpha = glintAlpha,
+            refractionRimAlpha = refractionRimAlpha,
+            coatingTintPhase = coatingTintPhase,
+            isStaticLocked = staticLocked,
+        )
+    }
+}
+
+/**
+ * 双摄画中画副窗蓝宝石光学镜片轻量 AGSL 着色器（Android 13 / API 33+ 启用，低版本优雅静态光学降级）：
+ * - 基于解析圆角矩形距离场，自动适配圆形 / 圆角方窗 / 胶囊五形态无缝微变形；
+ * - 中心 70% 完全通透零偏色，仅在外缘微弧叠加蓝宝石光学微折射与陀螺仪联动高光角反光；
+ * - 严格遵守零屏幕空间偏导、Premultiplied Alpha 输出与 `0.018` TPDF OLED 防色带抖动。
+ */
+internal object DualPipSapphireLensShader {
+    const val OLED_TPDF_DITHER_AMPLITUDE: Float = AgslRuntimeGuard.OLED_TPDF_DITHER_AMPLITUDE
+    const val MIN_AGSL_SDK_INT: Int = AgslRuntimeGuard.MIN_AGSL_SDK_INT
+
+    @Language("AGSL")
+    const val SOURCE: String = """
+        uniform float2 uResolution;
+        uniform float uCornerRadius;
+        uniform float uRimStrokePx;
+        uniform float uHighlightAngleRad;
+        uniform float uGlintOriginX;
+        uniform float uGlintOriginY;
+        uniform float uGlintAlpha;
+        uniform float uRefractionRimAlpha;
+        uniform float uCoatingTintPhase;
+
+        float hash21(float2 p) {
+            p = fract(p * float2(127.1, 311.7));
+            p += dot(p, p + 34.53);
+            return fract(p.x * p.y);
+        }
+
+        float tpdfDither(float2 fragCoord) {
+            float n1 = hash21(fragCoord + float2(1.7, 9.3));
+            float n2 = hash21(fragCoord + float2(17.1, 31.7));
+            return (n1 - n2) * 0.018 * 0.25;
+        }
+
+        float sdRoundedBox(float2 p, float2 halfSize, float r) {
+            float2 q = abs(p) - halfSize + float2(r);
+            return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(uResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float2 halfSize = res * 0.5;
+            float minHalf = min(halfSize.x, halfSize.y);
+            float cornerR = clamp(uCornerRadius, 1.0, minHalf);
+            float2 p = fragCoord - halfSize;
+
+            float distInner = -sdRoundedBox(p, halfSize, cornerR);
+            float insideMask = smoothstep(-0.75, 0.75, distInner);
+            if (insideMask < 0.001) {
+                return half4(0.0, 0.0, 0.0, 0.0);
+            }
+
+            // 中心 70% 清晰通透区掩码，仅在外缘微弧施展蓝宝石光学微折射与倒角镀膜反光
+            float2 centered = (uv - float2(0.5, 0.5)) * 2.0;
+            float radialNorm = length(centered) / 1.4142135;
+            float rimWidthPx = max(minHalf * 0.22, 6.0);
+            float outerArcMask = exp(-max(distInner, 0.0) / rimWidthPx);
+
+            // 陀螺仪高光角方向矢量（uHighlightAngleRad == 0 时严格锁定左上 45 度基准静态光轴）
+            float baseAngle = -2.3561945 + uHighlightAngleRad;
+            float2 lightDir = float2(cos(baseAngle), sin(baseAngle));
+            float2 normalDir = normalize(p + float2(0.0001, -0.0001));
+            float directionalCatch = clamp(dot(normalDir, lightDir) * 0.5 + 0.5, 0.0, 1.0);
+            float primaryArc = pow(directionalCatch, 3.2);
+            float counterArc = pow(1.0 - directionalCatch, 4.0) * 0.36;
+
+            // 1. 极细外缘蓝宝石微折射弧光带
+            float strokePx = max(uRimStrokePx, 1.0);
+            float bevelBand = smoothstep(strokePx * 2.4, 0.0, abs(distInner - strokePx * 1.15));
+            float refractionAlpha = outerArcMask * (primaryArc + counterArc) * clamp(uRefractionRimAlpha, 0.0, 0.16);
+
+            // 2. 蓝宝石倒角镀膜掠射高光（随 uGlintOrigin 轻微游动）
+            float2 glintOrigin = float2(clamp(uGlintOriginX, 0.12, 0.88), clamp(uGlintOriginY, 0.12, 0.88));
+            float glintSweep = exp(-length(uv - glintOrigin) * 2.45);
+            float glintAlpha = bevelBand * (0.42 + 0.58 * primaryArc) * (0.45 + 0.55 * glintSweep) * clamp(uGlintAlpha, 0.0, 0.26);
+
+            // 3. 镜片内嵌压边微暗影（增强金属装配层次，绝不污染中心画面）
+            float edgeDepthBand = exp(-max(distInner, 0.0) / max(strokePx * 2.1, 2.0));
+            float edgeShadowAlpha = edgeDepthBand * 0.22 * smoothstep(0.68, 1.0, radialNorm);
+            float dither = tpdfDither(fragCoord);
+            float darkAlpha = clamp(edgeShadowAlpha + dither * edgeDepthBand, 0.0, 0.30);
+            float3 darkColor = float3(0.014, 0.017, 0.025);
+
+            float tintPhase = clamp(uCoatingTintPhase, 0.0, 1.0);
+            float3 coolSapphire = float3(0.76, 0.89, 1.00);
+            float3 warmChampagne = float3(1.00, 0.87, 0.68);
+            float3 lensColor = mix(coolSapphire, warmChampagne, tintPhase);
+            float totalLightAlpha = clamp(refractionAlpha + glintAlpha, 0.0, 0.34);
+
+            // Premultiplied Alpha 合成输出
+            float outAlpha = clamp((darkAlpha + totalLightAlpha * (1.0 - darkAlpha)) * insideMask, 0.0, 1.0);
+            float3 premulRgb = clamp((darkColor * darkAlpha * (1.0 - totalLightAlpha) + lensColor * totalLightAlpha) * insideMask, 0.0, 1.0);
+            return half4(premulRgb, outAlpha);
+        }
+    """
+
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        AgslRuntimeGuard.isAgslSupported(sdkInt)
+
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
+        AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
+}
+
+/**
+ * 双摄副窗首次可发现微提示的容器内锚定坐标（纯 Kotlin，单位 px）。
+ */
+internal data class DualPipHintPlacement(
+    val leftPx: Float,
+    val topPx: Float,
+    val placedBelowPip: Boolean,
+)
+
+/**
+ * 双摄副窗首次轻量可发现微提示纯 Kotlin 契约：
+ * - 统一定义文案、自动收起时长（`2800ms`）与防遮挡安全区避让算法。
+ */
+internal object DualPipHintContract {
+    const val HINT_TEXT: String = "轻点互换 · 双击变形 · 拖拽停靠"
+    const val AUTO_DISMISS_DELAY_MS: Long = 2_800L
+    const val HINT_GAP_DP: Float = 8f
+
+    fun computeHintPlacement(
+        pipLeftPx: Float,
+        pipTopPx: Float,
+        pipWidthPx: Float,
+        pipHeightPx: Float,
+        hintWidthPx: Float,
+        hintHeightPx: Float,
+        containerWidthPx: Float,
+        containerHeightPx: Float,
+        safeTopPx: Float,
+        safeBottomPx: Float,
+        safeSidePx: Float,
+        gapPx: Float,
+    ): DualPipHintPlacement {
+        val safeW = if (containerWidthPx.isFinite()) containerWidthPx.coerceAtLeast(1f) else 1f
+        val safeH = if (containerHeightPx.isFinite()) containerHeightPx.coerceAtLeast(1f) else 1f
+        val hw = if (hintWidthPx.isFinite()) hintWidthPx.coerceAtLeast(0f) else 0f
+        val hh = if (hintHeightPx.isFinite()) hintHeightPx.coerceAtLeast(0f) else 0f
+        val sSide = if (safeSidePx.isFinite()) safeSidePx.coerceIn(0f, safeW * 0.4f) else 0f
+        val sTop = if (safeTopPx.isFinite()) safeTopPx.coerceIn(0f, safeH * 0.4f) else 0f
+        val sBottom = if (safeBottomPx.isFinite()) safeBottomPx.coerceIn(0f, safeH * 0.4f) else 0f
+        val g = if (gapPx.isFinite()) gapPx.coerceAtLeast(0f) else 0f
+
+        val pLeft = if (pipLeftPx.isFinite()) pipLeftPx else sSide
+        val pTop = if (pipTopPx.isFinite()) pipTopPx else sTop
+        val pW = if (pipWidthPx.isFinite()) pipWidthPx.coerceAtLeast(0f) else 0f
+        val pH = if (pipHeightPx.isFinite()) pipHeightPx.coerceAtLeast(0f) else 0f
+
+        val maxLeft = (safeW - sSide - hw).coerceAtLeast(sSide)
+        val idealLeft = pLeft + (pW - hw) * 0.5f
+        val clampedLeft = idealLeft.coerceIn(sSide, maxLeft)
+
+        val pipCenterY = pTop + pH * 0.5f
+        val preferBelow = pipCenterY <= safeH * 0.5f
+        val belowTop = pTop + pH + g
+        val aboveTop = pTop - g - hh
+        val maxTop = (safeH - sBottom - hh).coerceAtLeast(sTop)
+
+        val (resolvedTop, placedBelow) = if (preferBelow && belowTop <= maxTop) {
+            belowTop to true
+        } else if (!preferBelow && aboveTop >= sTop) {
+            aboveTop to false
+        } else if (belowTop <= maxTop) {
+            belowTop to true
+        } else {
+            aboveTop.coerceIn(sTop, maxTop) to false
+        }
+
+        return DualPipHintPlacement(
+            leftPx = clampedLeft,
+            topPx = resolvedTop.coerceIn(sTop, maxTop),
+            placedBelowPip = placedBelow,
+        )
+    }
+}
+
+/**
+ * 双摄画中画首次可发现微提示轻量持久化（SharedPreferences）：
+ * - 首次进入双摄模式时展示一次，交互或 2.8s 后写入标记，后续不再打扰；
+ * - 读写包裹 `runCatching` 并使用异步 `apply()`，零主线程阻塞。
+ */
+internal object DualPipDiscoverabilityHintStore {
+    internal const val PREFS_NAME: String = "xiangsu_dual_camera_prefs"
+    internal const val KEY_PIP_GESTURE_HINT_SEEN: String = "dual_pip_gesture_hint_seen_v1"
+
+    fun hasSeenHint(context: Context): Boolean =
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PIP_GESTURE_HINT_SEEN, false)
+        }.getOrDefault(false)
+
+    fun markHintSeen(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PIP_GESTURE_HINT_SEEN, true)
+                .apply()
+        }
+    }
+
+    internal fun clearForTests(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_PIP_GESTURE_HINT_SEEN)
+                .apply()
+        }
+    }
+}
 
 private fun readDualCameraSystemAnimatorDurationScale(context: Context): Float =
     runCatching {
@@ -328,14 +657,16 @@ internal fun DualViewfinderToggleButton(
 }
 
 /**
- * 副镜头取景内容渲染器（支持并发真双摄 TextureView 与智能分时降级预演帧）：
+ * 副镜头取景内容渲染器（支持并发真双摄 TextureView 与分时暗房微磨砂占位）：
  * - 显式采用 `PreviewView.ImplementationMode.COMPATIBLE`（TextureView）以支持 Compose 异形裁切与弹簧拖拽；
- * - 降级模式下显示上次另一侧抓拍帧或实时镜像参考帧，带克制微型铭牌 `SYNC · 分时双拍`（仅在足够空间且非 Pico 零文字态展示，配琥珀微 LED 点）；
+ * - 副摄未就绪或分时降级模式下不再水平镜像主摄画面冒充副摄，改为柔和的「副摄预热中」暗房微磨砂占位，
+ *   并配克制微型铭牌 `SYNC · 分时双拍`（仅在足够空间且非 Pico 零文字态展示，配琥珀微 LED 点）；
  * - 两段式合拍第 2 阶段时点亮琥珀呼吸微光边。
  */
 @Composable
 internal fun DualSecondaryPreviewContent(
     captureMode: DualCaptureMode,
+    @Suppress("UNUSED_PARAMETER")
     fallbackBitmap: Bitmap?,
     isCapturingStageTwo: Boolean,
     showSyncLabel: Boolean,
@@ -408,41 +739,65 @@ internal fun DualSecondaryPreviewContent(
                     .graphicsLayer { alpha = 0f },
             )
 
-            if (fallbackBitmap != null && !fallbackBitmap.isRecycled) {
-                Image(
-                    bitmap = fallbackBitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { scaleX = -1f },
-                )
-            } else {
-                // 极简暗房对焦光学底纹，绝不黑屏报错
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFF1D1D24), Color(0xFF0B0B0F)),
-                            center = Offset(size.width * 0.5f, size.height * 0.5f),
-                            radius = size.maxDimension * 0.72f,
+            // 柔和「副摄预热中」暗房微磨砂占位（彻底移除主摄水平镜像假画面）
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF232630),
+                            Color(0xFF15171E),
+                            Color(0xFF0B0C10),
                         ),
-                    )
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.5f
-                    val r = size.minDimension * 0.22f
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.16f),
-                        radius = r,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                    drawCircle(
-                        color = DualAmberLed.copy(alpha = 0.55f),
-                        radius = 2.5.dp.toPx(),
-                        center = Offset(cx, cy),
-                    )
-                }
+                        center = Offset(size.width * 0.48f, size.height * 0.38f),
+                        radius = size.maxDimension * 0.78f,
+                    ),
+                )
+                // 暗房微磨砂对角漫射柔雾层
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            DualCoolSilverRim.copy(alpha = 0.06f),
+                            Color.Transparent,
+                            Color(0xFF08090D).copy(alpha = 0.24f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                )
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.41f
+                val r = size.minDimension * 0.17f
+                drawCircle(
+                    color = DualCoolSilverRim.copy(alpha = 0.18f),
+                    radius = r,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+                drawCircle(
+                    color = DualCoolSilverRim.copy(alpha = 0.09f),
+                    radius = r * 1.48f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 0.6.dp.toPx()),
+                )
+                drawCircle(
+                    color = DualAmberLed.copy(alpha = 0.62f),
+                    radius = 2.2.dp.toPx(),
+                    center = Offset(cx, cy),
+                )
             }
+
+            Text(
+                text = "副摄预热中",
+                color = Color(0xFFEBE5DC).copy(alpha = 0.74f),
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.5.sp,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 28.dp),
+            )
 
             // 极克制微型机械铭牌 `SYNC · 分时双拍`（配琥珀微 LED 点；Pico 极简模式下仅保留微 LED 点）
             Row(
@@ -530,6 +885,7 @@ internal fun DualSecondaryPipWindow(
     gyroTiltYProvider: () -> Float = { 0f },
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
     isReducedMotion: Boolean? = null,
+    showFirstUseHintOverride: Boolean? = null,
 ) {
     val composeProbe = dualOverlayComposeProbe
     if (composeProbe != null) {
@@ -539,8 +895,16 @@ internal fun DualSecondaryPipWindow(
         tactile = tactile,
         isReducedMotionOverride = isReducedMotion,
     )
+    val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val lensShader = remember { DualPipSapphireLensShader.createRuntimeShaderOrNull() }
+    val lensShaderBrush = remember(lensShader) { lensShader?.let(::ShaderBrush) }
+    val hintState = remember(context, showFirstUseHintOverride) {
+        DualPipDiscoverabilityHintState(
+            initiallyVisible = showFirstUseHintOverride ?: !DualPipDiscoverabilityHintStore.hasSeenHint(context),
+        )
+    }
     val currentCorner = PipCorner.fromPipAnchor(anchor)
     val containerAspectRatio = containerWidthPx.coerceAtLeast(1f) / containerHeightPx.coerceAtLeast(1f)
     val targetGeometry = remember(shape, containerAspectRatio) {
@@ -818,6 +1182,7 @@ internal fun DualSecondaryPipWindow(
                 )
                 stateDescription = currentCorner.chineseLabel
                 onClick(label = "互换主副镜头") {
+                    hintState.dismiss(context)
                     tactile.playKnurledWheelTick(0.52f)
                     onSwapPrimarySecondary()
                     true
@@ -826,10 +1191,12 @@ internal fun DualSecondaryPipWindow(
             .pointerInput(shape, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
                 detectTapGestures(
                     onTap = {
+                        hintState.dismiss(context)
                         tactile.playKnurledWheelTick(0.52f)
                         onSwapPrimarySecondary()
                     },
                     onDoubleTap = {
+                        hintState.dismiss(context)
                         tactile.playKnurledWheelTick(0.68f)
                         onCycleLayoutShape()
                     },
@@ -843,6 +1210,7 @@ internal fun DualSecondaryPipWindow(
                 var cumulativeDragY = 0f
                 detectDragGestures(
                     onDragStart = {
+                        hintState.dismiss(context)
                         isDragging = true
                         dragVelocityPxPerSec = 0f
                         dragOriginX = offsetX.value
@@ -1027,6 +1395,17 @@ internal fun DualSecondaryPipWindow(
                             1.00f to Color.Transparent,
                         ),
                     )
+                    val sapphireFallbackRimStroke = Stroke(width = 2.0.dp.toPx())
+                    val sapphireFallbackRimBrush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFFC2E2FF).copy(alpha = 0.56f),
+                            0.28f to Color(0xFF8CC4FF).copy(alpha = 0.18f),
+                            0.62f to Color.Transparent,
+                            1.00f to Color(0xFFBFD9FF).copy(alpha = 0.30f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
                     val titaniumBezelBrush = Brush.linearGradient(
                         colors = listOf(
                             Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX),
@@ -1073,25 +1452,68 @@ internal fun DualSecondaryPipWindow(
                             optics.sheenCenterOffsetY,
                             optics.bezelHighlightAlpha,
                         )
-                        // 1. 极克制光学镜面掠射微光（严格 <= 0.07f，陀螺仪微偏移，THERMAL_GUARD 自动静态化）
-                        val sheenAlpha = optics.opticalGrazingSheenAlpha.coerceIn(
-                            0f,
-                            DualCameraOpticalBezelContract.MAX_OPTICAL_GRAZING_SHEEN_ALPHA,
+                        val cornerPx = (min(animatedWidthPxState.value, animatedHeightPxState.value) * animatedCornerFractionState.value)
+                            .coerceAtLeast(0f)
+
+                        // 1. AGSL 蓝宝石光学镜片微折射与陀螺仪高光角（API 33+ 启用，低版本优雅静态光学降级；减弱动效锁定 0°）
+                        val lensUniforms = DualPipAgslLensContract.computeLensUniforms(
+                            gyroTiltX = effectiveGyroTiltX,
+                            gyroTiltY = effectiveGyroTiltY,
+                            dragLiftProgress = lift,
+                            isCapturingStageTwo = isCapturingStageTwo,
+                            isThermalGuard = isThermalGuard,
+                            isReducedMotion = latestReducedMotion,
                         )
-                        if (sheenAlpha > 0.001f) {
-                            withTransform({
-                                translate(
-                                    left = optics.sheenCenterOffsetX * size.width * 0.06f,
-                                    top = optics.sheenCenterOffsetY * size.height * 0.04f,
-                                )
-                            }) {
-                                drawRect(brush = sheenBrush, alpha = sheenAlpha)
+                        val canRenderAgsl = lensShader != null &&
+                            lensShaderBrush != null &&
+                            drawContext.canvas.nativeCanvas.isHardwareAccelerated
+                        dualOverlayPipAgslLensProbe?.invoke(
+                            lensUniforms.highlightAngleDeg,
+                            lensUniforms.glintAlpha,
+                            canRenderAgsl,
+                        )
+                        if (canRenderAgsl) {
+                            lensShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                            lensShader.setFloatUniform("uCornerRadius", cornerPx.coerceAtLeast(1f))
+                            lensShader.setFloatUniform("uRimStrokePx", outerStrokePx.coerceAtLeast(1f))
+                            lensShader.setFloatUniform("uHighlightAngleRad", lensUniforms.highlightAngleRad)
+                            lensShader.setFloatUniform("uGlintOriginX", lensUniforms.glintOriginX)
+                            lensShader.setFloatUniform("uGlintOriginY", lensUniforms.glintOriginY)
+                            lensShader.setFloatUniform("uGlintAlpha", lensUniforms.glintAlpha)
+                            lensShader.setFloatUniform("uRefractionRimAlpha", lensUniforms.refractionRimAlpha)
+                            lensShader.setFloatUniform("uCoatingTintPhase", lensUniforms.coatingTintPhase)
+                            drawRoundRect(
+                                brush = lensShaderBrush,
+                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                            )
+                        } else {
+                            // 低版本（API < 33）或软件画布优雅静态蓝宝石光学降级
+                            val fallbackRimCorner = (cornerPx - innerInset).coerceAtLeast(0f)
+                            drawRoundRect(
+                                brush = sapphireFallbackRimBrush,
+                                topLeft = innerTopLeft,
+                                size = innerSize,
+                                cornerRadius = CornerRadius(fallbackRimCorner, fallbackRimCorner),
+                                alpha = (lensUniforms.glintAlpha * 2.2f).coerceIn(0.16f, 0.52f),
+                                style = sapphireFallbackRimStroke,
+                            )
+                            val sheenAlpha = optics.opticalGrazingSheenAlpha.coerceIn(
+                                0f,
+                                DualCameraOpticalBezelContract.MAX_OPTICAL_GRAZING_SHEEN_ALPHA,
+                            )
+                            if (sheenAlpha > 0.001f) {
+                                withTransform({
+                                    translate(
+                                        left = optics.sheenCenterOffsetX * size.width * 0.06f,
+                                        top = optics.sheenCenterOffsetY * size.height * 0.04f,
+                                    )
+                                }) {
+                                    drawRect(brush = sheenBrush, alpha = sheenAlpha)
+                                }
                             }
                         }
 
                         // 2. 内层 1.0dp 深暗精密装配缝
-                        val cornerPx = (min(animatedWidthPxState.value, animatedHeightPxState.value) * animatedCornerFractionState.value)
-                            .coerceAtLeast(0f)
                         val innerCorner = (cornerPx - innerInset).coerceAtLeast(0f)
                         drawRoundRect(
                             color = innerSeamColor,
@@ -1115,6 +1537,22 @@ internal fun DualSecondaryPipWindow(
                 },
         )
     }
+
+    // 首次进入双摄模式轻量可发现微提示（独立可组合项解耦，显隐与 2.8s 收起零触发副窗重组）
+    DualPipDiscoverabilityHintCapsule(
+        hintState = hintState,
+        context = context,
+        pipLeftProvider = { offsetX.value },
+        pipTopProvider = { offsetY.value },
+        pipWidthProvider = { animatedWidthPxState.value },
+        pipHeightProvider = { animatedHeightPxState.value },
+        containerWidthPx = containerWidthPx,
+        containerHeightPx = containerHeightPx,
+        safeTopPx = safeTopPx,
+        safeBottomPx = safeBottomPx,
+        safeSidePx = safeSidePx,
+        isReducedMotion = resolvedReducedMotion,
+    )
 }
 
 /**
@@ -1320,6 +1758,137 @@ internal fun DualSplitDividerSwapButton(
             }
         }
         }
+    }
+}
+
+/**
+ * 首次可发现微提示状态持有者：通过独立 `@Stable` 状态容器隔离，
+ * 确保交互收起或 2.8 秒自动收起时绝不触发 `DualSecondaryPipWindow` 重组。
+ */
+@Stable
+private class DualPipDiscoverabilityHintState(
+    initiallyVisible: Boolean,
+) {
+    var visible by mutableStateOf(initiallyVisible)
+        private set
+
+    fun dismiss(context: Context?) {
+        if (!visible) return
+        visible = false
+        if (context != null) {
+            DualPipDiscoverabilityHintStore.markHintSeen(context)
+        }
+    }
+}
+
+/**
+ * 首次进入双摄模式极简暖白半透微胶囊提示：
+ * - 锚定在副窗外缘安全区（绝不遮挡副窗与中心取景主体），2.8 秒或任意一次副窗交互后自动收起并持久化标记；
+ * - 显隐动效采用 `State<Float>` 延迟读取 + `graphicsLayer` 合成层动画，零组合期委托且减弱动效下使用 `snap()`。
+ */
+@Composable
+private fun DualPipDiscoverabilityHintCapsule(
+    hintState: DualPipDiscoverabilityHintState,
+    context: Context,
+    pipLeftProvider: () -> Float,
+    pipTopProvider: () -> Float,
+    pipWidthProvider: () -> Float,
+    pipHeightProvider: () -> Float,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    safeTopPx: Float,
+    safeBottomPx: Float,
+    safeSidePx: Float,
+    isReducedMotion: Boolean,
+) {
+    val visible = hintState.visible
+    LaunchedEffect(hintState) {
+        if (hintState.visible) {
+            delay(DualPipHintContract.AUTO_DISMISS_DELAY_MS)
+            hintState.dismiss(context)
+        }
+    }
+
+    val revealState: State<Float> = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.82f,
+                stiffness = 460f,
+            )
+        },
+        label = "dual_pip_first_use_hint_reveal",
+    )
+    val latestVisible = rememberUpdatedState(visible)
+    val shouldRender by remember {
+        derivedStateOf { latestVisible.value || revealState.value > 0.01f }
+    }
+    if (!shouldRender) return
+
+    val density = LocalDensity.current
+    val gapPx = with(density) { DualPipHintContract.HINT_GAP_DP.dp.toPx() }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(minWidth = 0, minHeight = 0),
+                )
+                val placement = DualPipHintContract.computeHintPlacement(
+                    pipLeftPx = pipLeftProvider(),
+                    pipTopPx = pipTopProvider(),
+                    pipWidthPx = pipWidthProvider(),
+                    pipHeightPx = pipHeightProvider(),
+                    hintWidthPx = placeable.width.toFloat(),
+                    hintHeightPx = placeable.height.toFloat(),
+                    containerWidthPx = containerWidthPx,
+                    containerHeightPx = containerHeightPx,
+                    safeTopPx = safeTopPx,
+                    safeBottomPx = safeBottomPx,
+                    safeSidePx = safeSidePx,
+                    gapPx = gapPx,
+                )
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(
+                        x = placement.leftPx.roundToInt(),
+                        y = placement.topPx.roundToInt(),
+                    )
+                }
+            }
+            .graphicsLayer {
+                val reveal = revealState.value.coerceIn(0f, 1f)
+                val s = 0.92f + 0.08f * reveal
+                scaleX = s
+                scaleY = s
+                translationY = (1f - reveal) * (-6.dp.toPx())
+                alpha = reveal
+                shadowElevation = 6.dp.toPx() * reveal
+                ambientShadowColor = Color.Black.copy(alpha = 0.28f)
+                spotShadowColor = Color.Black.copy(alpha = 0.36f)
+                shape = DualCapsulePillShape
+                clip = true
+                dualOverlayPipHintAlphaProbe?.invoke(reveal)
+            }
+            .background(DualHintCapsuleBackgroundBrush)
+            .border(
+                width = 0.75.dp,
+                brush = DualHintCapsuleBorderBrush,
+                shape = DualCapsulePillShape,
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = DualPipHintContract.HINT_TEXT,
+            color = DualHintCapsuleInkColor,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
+        )
     }
 }
 
