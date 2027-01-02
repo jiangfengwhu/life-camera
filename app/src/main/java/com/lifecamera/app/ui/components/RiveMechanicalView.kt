@@ -4,24 +4,39 @@ import android.content.Context
 import androidx.annotation.RawRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import app.rive.runtime.kotlin.RiveAnimationView
-import app.rive.runtime.kotlin.core.Alignment
-import app.rive.runtime.kotlin.core.Fit
-import com.lifecamera.app.LifeCameraApplication
+
+/**
+ * 轻量化拟合模式枚举，保持与既往 [RiveMechanicalView] 对外调用签名 100% 兼容，
+ * 无需引入原生 Rive 运行时依赖。
+ */
+enum class RiveMechanicalFit {
+    CONTAIN,
+    COVER,
+    FILL,
+    FIT_WIDTH,
+    FIT_HEIGHT,
+    NONE,
+    SCALE_DOWN,
+}
+
+/**
+ * 轻量化对齐模式枚举，保持与既往 [RiveMechanicalView] 对外调用签名 100% 兼容，
+ * 无需引入原生 Rive 运行时依赖。
+ */
+enum class RiveMechanicalAlignment {
+    TOP_LEFT,
+    TOP_CENTER,
+    TOP_RIGHT,
+    CENTER_LEFT,
+    CENTER,
+    CENTER_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_CENTER,
+    BOTTOM_RIGHT,
+}
 
 /**
  * Declarative state-machine input payload for [RiveMechanicalView].
@@ -29,7 +44,6 @@ import com.lifecamera.app.LifeCameraApplication
  * - [booleans]: Boolean state-machine inputs keyed by input name.
  * - [numbers]: Numeric state-machine inputs keyed by input name.
  * - [triggers]: Monotonically increasing trigger counters keyed by trigger name.
- *   Incrementing a counter causes [RiveMechanicalView] to fire that Rive trigger once.
  */
 @Immutable
 data class RiveMechanicalState(
@@ -39,7 +53,7 @@ data class RiveMechanicalState(
 )
 
 /**
- * Computes which Rive trigger names should fire given previous and next trigger counters.
+ * Computes which trigger names should fire given previous and next trigger counters.
  * Pure helper exposed for unit testing.
  */
 internal fun computeTriggersToFire(
@@ -58,7 +72,7 @@ internal fun computeTriggersToFire(
 }
 
 /**
- * 清洗 Rive 状态机输入：过滤空白键名，并将 `NaN`/`Infinity` 数值安全归零，防止原生 JNI 异常或崩溃。
+ * 清洗状态机输入：过滤空白键名，并将 `NaN`/`Infinity` 数值安全归零。
  */
 internal fun sanitizeRiveMechanicalState(state: RiveMechanicalState): RiveMechanicalState {
     val cleanBooleans = state.booleans.filterKeys { it.isNotBlank() }
@@ -78,8 +92,8 @@ internal fun sanitizeRiveMechanicalState(state: RiveMechanicalState): RiveMechan
 }
 
 /**
- * Resolves an optional `res/raw/<rawName>.riv` resource ID at runtime without requiring
- * a compile-time `R.raw.*` reference when designers have not yet bundled the `.riv` asset.
+ * Resolves an optional `res/raw/<rawName>` resource ID at runtime without requiring
+ * a compile-time `R.raw.*` reference.
  */
 @Suppress("DiscouragedApi")
 fun resolveRawRiveResId(context: Context, rawName: String): Int? {
@@ -91,16 +105,13 @@ fun resolveRawRiveResId(context: Context, rawName: String): Int? {
 }
 
 /**
- * Reusable Jetpack Compose wrapper around [RiveAnimationView] for mechanical micro-interactions
- * (shutter iris, brass stamp, relic box latch, astrolabe crown, etc.).
+ * Lightweight Jetpack Compose container preserving the [RiveMechanicalView] API contract
+ * for mechanical micro-interactions (shutter iris, brass stamp, relic box latch, etc.).
  *
- * When [rawResId] is null, the Rive native runtime is unavailable, or loading the `.riv` asset
- * fails, this component seamlessly falls back to [fallback] (AGSL / Canvas physical rendering)
- * with zero Rive view inflation overhead.
- *
- * Lifecycle-aware: automatically pauses/resumes with [LocalLifecycleOwner] and stops/cleans up
- * on disposal or view release.
+ * Since the app bundles zero `.riv` state-machine assets, this component directly renders
+ * [fallback] (AGSL / Canvas physical rendering) with zero native Rive runtime or AndroidView overhead.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun RiveMechanicalView(
     @RawRes rawResId: Int? = null,
@@ -108,119 +119,11 @@ fun RiveMechanicalView(
     artboardName: String? = null,
     animationName: String? = null,
     inputs: RiveMechanicalState = RiveMechanicalState(),
-    fit: Fit = Fit.CONTAIN,
-    alignment: Alignment = Alignment.CENTER,
+    fit: RiveMechanicalFit = RiveMechanicalFit.CONTAIN,
+    alignment: RiveMechanicalAlignment = RiveMechanicalAlignment.CENTER,
     autoplay: Boolean = true,
     modifier: Modifier = Modifier,
     fallback: @Composable BoxScope.() -> Unit,
 ) {
-    var loadFailed by remember(rawResId, stateMachineName, artboardName) {
-        mutableStateOf(false)
-    }
-
-    val canRenderRive = rawResId != null && LifeCameraApplication.isRiveInitialized && !loadFailed
-
-    if (!canRenderRive) {
-        Box(modifier = modifier, content = fallback)
-        return
-    }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var riveViewRef by remember { mutableStateOf<RiveAnimationView?>(null) }
-    val firedTriggerCounts = remember(rawResId, stateMachineName) {
-        mutableStateMapOf<String, Int>()
-    }
-
-    DisposableEffect(lifecycleOwner, riveViewRef, autoplay) {
-        val observer = LifecycleEventObserver { _, event ->
-            val view = riveViewRef ?: return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    if (autoplay) {
-                        runCatching { view.play() }
-                    }
-                }
-                Lifecycle.Event.ON_PAUSE -> {
-                    runCatching { view.pause() }
-                }
-                Lifecycle.Event.ON_DESTROY -> {
-                    runCatching { view.stop() }
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching { riveViewRef?.stop() }
-        }
-    }
-
-    val sanitizedInputs = remember(inputs) { sanitizeRiveMechanicalState(inputs) }
-
-    Box(modifier = modifier) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                val created = runCatching { RiveAnimationView(context) }.getOrNull()
-                if (created == null) {
-                    loadFailed = true
-                    return@AndroidView android.view.View(context)
-                }
-                created.also { view ->
-                    riveViewRef = view
-                    runCatching {
-                        view.setRiveResource(
-                            resId = rawResId!!,
-                            artboardName = artboardName,
-                            animationName = animationName,
-                            stateMachineName = stateMachineName,
-                            autoplay = autoplay,
-                            fit = fit,
-                            alignment = alignment,
-                        )
-                    }.onFailure {
-                        loadFailed = true
-                    }
-                }
-            },
-            update = { rawView ->
-                val view = rawView as? RiveAnimationView ?: return@AndroidView
-                riveViewRef = view
-                if (loadFailed) return@AndroidView
-
-                runCatching {
-                    view.fit = fit
-                    view.alignment = alignment
-
-                    val smName = stateMachineName
-                    if (!smName.isNullOrBlank()) {
-                        sanitizedInputs.booleans.forEach { (name, value) ->
-                            view.setBooleanState(smName, name, value)
-                        }
-                        sanitizedInputs.numbers.forEach { (name, value) ->
-                            view.setNumberState(smName, name, value)
-                        }
-                        val triggersToFire = computeTriggersToFire(
-                            previous = firedTriggerCounts,
-                            current = sanitizedInputs.triggers,
-                        )
-                        triggersToFire.forEach { triggerName ->
-                            view.fireState(smName, triggerName)
-                            firedTriggerCounts[triggerName] = sanitizedInputs.triggers[triggerName] ?: 0
-                        }
-                    }
-                }.onFailure {
-                    loadFailed = true
-                }
-            },
-            onRelease = { rawView ->
-                val view = rawView as? RiveAnimationView ?: return@AndroidView
-                runCatching { view.stop() }
-                if (riveViewRef === view) {
-                    riveViewRef = null
-                }
-            },
-        )
-    }
+    Box(modifier = modifier, content = fallback)
 }
