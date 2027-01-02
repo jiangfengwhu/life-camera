@@ -19,6 +19,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -240,7 +241,9 @@ internal object PutBackHandoffMath {
     const val PUT_BACK_ARC_PEAK_LIFT_DP: Float = 14f
     const val CARD_SHADOW_EXPANDED_DP: Float = 28f
     const val CARD_SHADOW_SLOT_DP: Float = 2f
-    const val PUT_BACK_HANDOFF_START_PROGRESS: Float = 0.10f
+    const val PUT_BACK_HANDOFF_START_PROGRESS: Float = 0.06f
+    const val VOICE_CAPSULE_FADE_START_PROGRESS: Float = 0.35f
+    const val VOICE_CAPSULE_FADE_END_PROGRESS: Float = 0.15f
     const val OPEN_CARD_BORDER_DP: Float = 10f
     const val SLOT_CARD_BORDER_DP: Float = 4f
     const val OPEN_CARD_CORNER_DP: Float = 2f
@@ -325,9 +328,9 @@ internal object PutBackHandoffMath {
     }
 
     /**
-     * 计算回架末段（`p <= 0.10f`）上层浮卡在 `graphicsLayer` 中的平滑溶出透明度：
-     * - 非回架阶段（`!isReturningToRack`）或 `p >= 0.10f` 严格返回 `1f`；
-     * - 回架最后 10% 尾段线性溶出至 `0f`，使位于金属前挡丝后方的真实槽位卡片柔和显露，视觉呈现前挡丝平滑扣住卡片下沿。
+     * 计算回架末段（`p <= 0.06f`）上层浮卡在 `graphicsLayer` 中的平滑溶出透明度：
+     * - 非回架阶段（`!isReturningToRack`）或 `p >= 0.06f` 严格返回 `1f`；
+     * - 回架最后 6% 尾段线性溶出至 `0f`，使位于金属前挡丝后方的真实槽位卡片干脆显露、零叠影感。
      */
     fun computeFloatingCardHandoffAlpha(
         progress: Float,
@@ -338,6 +341,24 @@ internal object PutBackHandoffMath {
         val p = progress.coerceIn(0f, 1f)
         if (p >= PUT_BACK_HANDOFF_START_PROGRESS) return 1f
         return (p / PUT_BACK_HANDOFF_START_PROGRESS).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 计算正面「留声」声波微胶囊在放回书架过程（`isReturningToRack`）中的提前淡出透明度：
+     * - 非回架态或 `p >= 0.35f` 恒为 `1f`；
+     * - `p` 从 `0.35f` 降至 `0.15f` 区间平滑线性淡出至 `0f`，落槽前回归纯粹纸面，与槽位内无微胶囊状态 100% 无缝衔接。
+     */
+    fun computeFrontVoiceCapsulePutBackAlpha(
+        progress: Float,
+        isReturningToRack: Boolean,
+    ): Float {
+        if (!isReturningToRack) return 1f
+        if (!progress.isFinite()) return 0f
+        val p = progress.coerceIn(0f, 1f)
+        if (p >= VOICE_CAPSULE_FADE_START_PROGRESS) return 1f
+        if (p <= VOICE_CAPSULE_FADE_END_PROGRESS) return 0f
+        return ((p - VOICE_CAPSULE_FADE_END_PROGRESS) /
+            (VOICE_CAPSULE_FADE_START_PROGRESS - VOICE_CAPSULE_FADE_END_PROGRESS)).coerceIn(0f, 1f)
     }
 }
 
@@ -2082,6 +2103,7 @@ fun MuseumExhibitDetailScreen(
                         developProgressProvider = developProgressProvider,
                         developTimeSecondsProvider = developTimeSecondsProvider,
                         pullOutProgressProvider = pullOutProgressProvider,
+                        isReturningToRack = isReturningToRack,
                         startScale = startScale,
                         onStrokeCommitted = { stroke ->
                             undoStack = (undoStack + journalDoc).takeLast(24)
@@ -2428,6 +2450,7 @@ private fun PostcardRackFrontCard(
     developTimeSecondsProvider: () -> Float = { 0f },
     pullOutProgressProvider: (() -> Float)? = null,
     startScale: Float = PutBackHandoffMath.DEFAULT_FALLBACK_START_SCALE,
+    isReturningToRack: Boolean = false,
     borderPaddingDp: Dp = 10.dp,
     cardCornerDp: Dp = 2.dp,
     cardShadowElevationDp: Dp = 28.dp,
@@ -2681,6 +2704,10 @@ private fun PostcardRackFrontCard(
                         val voiceCapsulePressScale = voiceCapsulePressScaleState.value
                         scaleX = voiceCapsulePressScale
                         scaleY = voiceCapsulePressScale
+                        alpha = PutBackHandoffMath.computeFrontVoiceCapsulePutBackAlpha(
+                            progress = pullOutProgressProvider?.invoke() ?: 1f,
+                            isReturningToRack = isReturningToRack,
+                        )
                     }
                     .shadow(
                         elevation = 3.dp,
@@ -3179,7 +3206,10 @@ private fun ShareCardPreviewOverlay(
                 val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
                 val thumbProgressState = animateFloatAsState(
                     targetValue = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 1f else 0f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = 520f,
+                    ),
                     label = "shareStyleThumbProgress",
                 )
                 Row(
@@ -3217,7 +3247,10 @@ private fun ShareCardPreviewOverlay(
                                     .height(styleTabHeightDp)
                                     .graphicsLayer {
                                         val thumbProgress = thumbProgressState.value
+                                        val detentPulse = sin(thumbProgress.coerceIn(0f, 1f) * Math.PI.toFloat())
                                         translationX = thumbProgress * tabStepPx
+                                        scaleX = 1f + 0.035f * detentPulse
+                                        scaleY = 1f - 0.02f * detentPulse
                                     },
                             )
                             Row(
@@ -3262,7 +3295,7 @@ private fun ShareCardPreviewOverlay(
 
                     // 有故事时右侧细长金属微键「复制配文」（4 层 PBR 硬件键 + 两段式触觉）
                     if (story.isNotBlank()) {
-                        val copyTintOverlay by animateColorAsState(
+                        val copyTintOverlayState = animateColorAsState(
                             targetValue = if (isCaptionCopied) {
                                 Color(0xFF2D5A2A).copy(alpha = 0.45f)
                             } else {
@@ -3294,7 +3327,7 @@ private fun ShareCardPreviewOverlay(
                             minWidth = 86.dp,
                             tactile = tactile,
                             contentPadding = PaddingValues(horizontal = 14.dp),
-                            capTintOverlay = copyTintOverlay,
+                            capTintOverlayProvider = { copyTintOverlayState.value },
                             pressLabel = "sharePreviewCopyCaptionPressScale",
                         ) {
                             Text(
@@ -3335,7 +3368,7 @@ private fun ShareCardPreviewOverlay(
                         saveSuccessBounceScale.snapTo(1f)
                     }
                 }
-                val saveCapTintOverlay by animateColorAsState(
+                val saveCapTintOverlayState = animateColorAsState(
                     targetValue = if (isSavedSuccess) Color(0xFF4B7A44).copy(alpha = 0.20f) else Color.Transparent,
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillBgColor",
@@ -3355,7 +3388,7 @@ private fun ShareCardPreviewOverlay(
                     enabled = !isSaving && !isLoading && !isSavedSuccess,
                     tactile = tactile,
                     contentPadding = PaddingValues(horizontal = 14.dp),
-                    capTintOverlay = saveCapTintOverlay,
+                    capTintOverlayProvider = { saveCapTintOverlayState.value },
                     extraScaleProvider = { saveSuccessBounceScale.value },
                     pressLabel = "sharePreviewSavePressScale",
                     modifier = Modifier.weight(1f),

@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -619,6 +620,7 @@ fun PbrHardwarePillButton(
     tactile: TactileEngine? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp),
     capTintOverlay: Color = Color.Transparent,
+    capTintOverlayProvider: () -> Color = { capTintOverlay },
     extraScaleProvider: () -> Float = { 1f },
     pressLabel: String = "pbrHardwarePillPress",
     content: @Composable BoxScope.() -> Unit,
@@ -686,15 +688,18 @@ fun PbrHardwarePillButton(
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.matchParentSize(),
             )
-            if (capTintOverlay.alpha > 0.001f) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
-                        .clip(CircleShape)
-                        .background(capTintOverlay),
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        val tint = capTintOverlayProvider()
+                        if (tint.alpha > 0.001f) {
+                            drawRect(color = tint)
+                        }
+                    },
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

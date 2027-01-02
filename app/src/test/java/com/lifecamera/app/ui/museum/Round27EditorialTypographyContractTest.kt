@@ -92,15 +92,20 @@ class Round27EditorialTypographyContractTest {
         val clearSnippet = picoSrc.substring(clearIdx, moreIdx)
         val moreSnippet = picoSrc.substring(moreIdx, dividerIdx)
 
-        listOf("左侧「清空」微键" to clearSnippet, "右侧「更多相册」微键" to moreSnippet).forEach { (name, snippet) ->
-            assertTrue(
-                "$name 须严格镜像锁定 height = 30.dp、PaddingValues(horizontal = 12.dp)、fontSize = 11.5.sp 并关闭 includeFontPadding",
-                snippet.contains("height = 30.dp") &&
-                    snippet.contains("PaddingValues(horizontal = 12.dp)") &&
-                    snippet.contains("fontSize = 11.5.sp") &&
-                    snippet.contains("PlatformTextStyle(includeFontPadding = false)"),
-            )
-        }
+        assertTrue(
+            "左侧「清空」微键（R39 舒展化）须锁定 height = 30.dp、PaddingValues(horizontal = 18.dp)、fontSize = 11.5.sp 并关闭 includeFontPadding",
+            clearSnippet.contains("height = 30.dp") &&
+                clearSnippet.contains("PaddingValues(horizontal = 18.dp)") &&
+                clearSnippet.contains("fontSize = 11.5.sp") &&
+                clearSnippet.contains("PlatformTextStyle(includeFontPadding = false)"),
+        )
+        assertTrue(
+            "右侧「更多相册」微键须锁定 height = 30.dp、PaddingValues(horizontal = 12.dp)、fontSize = 11.5.sp 并关闭 includeFontPadding",
+            moreSnippet.contains("height = 30.dp") &&
+                moreSnippet.contains("PaddingValues(horizontal = 12.dp)") &&
+                moreSnippet.contains("fontSize = 11.5.sp") &&
+                moreSnippet.contains("PlatformTextStyle(includeFontPadding = false)"),
+        )
     }
 
     @Test

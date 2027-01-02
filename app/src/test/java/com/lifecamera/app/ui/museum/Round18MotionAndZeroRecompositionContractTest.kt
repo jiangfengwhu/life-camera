@@ -87,9 +87,9 @@ class Round18MotionAndZeroRecompositionContractTest {
         val overlaySrc = detailSrc.substring(overlayStart)
 
         assertTrue(
-            "晒图双风格切换须使用单一底层白色滑块（animateFloatAsState + spring(0.78f, 460f) 驱动 graphicsLayer translationX）",
+            "晒图双风格切换须使用单一底层滚花滑块（animateFloatAsState + 阻尼微弹弹簧驱动 graphicsLayer translationX）",
             overlaySrc.contains("val thumbProgressState = animateFloatAsState(") &&
-                overlaySrc.contains("dampingRatio = 0.78f, stiffness = 460f") &&
+                overlaySrc.contains("dampingRatio = Spring.DampingRatioMediumBouncy") &&
                 overlaySrc.contains("translationX = thumbProgress * tabStepPx"),
         )
         assertFalse(

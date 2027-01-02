@@ -332,9 +332,9 @@ internal fun PicoEmbeddedAlbumPage(
                         contentDescription = "清空已选照片",
                         style = PbrHardwarePillStyle.IVORY,
                         height = 30.dp,
-                        minWidth = 54.dp,
+                        minWidth = 66.dp,
                         tactile = tactile,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp),
                         pressLabel = "albumClearCapsulePressScale",
                     ) {
                         Text(
