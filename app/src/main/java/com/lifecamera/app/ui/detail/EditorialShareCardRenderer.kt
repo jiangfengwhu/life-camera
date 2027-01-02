@@ -507,6 +507,258 @@ internal object EditorialCassetteMicroVuSpec {
 }
 
 /**
+ * Round 86 纯 Kotlin 矩形几何边界模型（零 Android 依赖，供四边零重叠微倒角与纸芯切面厚棱单测共用）。
+ */
+internal data class EditorialRectBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+
+    fun hasPositiveArea(): Boolean = right > left && bottom > top
+
+    /** 判定两个半开矩形是否存在严格正面积重叠（相接共享边不算重叠）。 */
+    fun overlaps(other: EditorialRectBounds): Boolean {
+        if (!hasPositiveArea() || !other.hasPositiveArea()) return false
+        return left < other.right && right > other.left && top < other.bottom && bottom > other.top
+    }
+}
+
+/**
+ * Round 86 四边零重叠微倒角几何快照（顶/底全宽，左/右严格夹在 `top + bevel..bottom - bevel` 之间，四角零叠压）。
+ */
+internal data class EditorialZeroOverlapBevelEdges(
+    val topEdge: EditorialRectBounds,
+    val leftEdge: EditorialRectBounds,
+    val bottomEdge: EditorialRectBounds,
+    val rightEdge: EditorialRectBounds,
+    val effectiveBevelWidthPx: Float,
+)
+
+/**
+ * Round 86 3:4 晒图卡与留声短片同源「350gsm 实体相纸底板切面厚棱 + 双皮肤微倒角 + 整卡裁切收口」
+ * 纯 Kotlin 工业材质样式快照（零 Android 依赖，100% JVM 可单测）。
+ */
+internal data class EditorialPrintStockStyle(
+    val paperGradientStartHex: String,
+    val paperGradientStartArgb: Int,
+    val paperGradientEndHex: String,
+    val paperGradientEndArgb: Int,
+    val printCardBevelWidthPx: Float,
+    val printCardTopLeftBevelHex: String,
+    val printCardTopLeftBevelAlpha: Float,
+    val printCardTopLeftBevelArgb: Int,
+    val printCardBottomRightBevelHex: String,
+    val printCardBottomRightBevelAlpha: Float,
+    val printCardBottomRightBevelArgb: Int,
+    val paperStockEdgeHeightPx: Float,
+    val paperStockEdgeHex: String,
+    val paperStockEdgeArgb: Int,
+    val cardOuterBevelWidthPx: Float,
+    val cardOuterTopLeftBevelHex: String,
+    val cardOuterTopLeftBevelAlpha: Float,
+    val cardOuterTopLeftBevelArgb: Int,
+    val cardOuterBottomRightBevelHex: String,
+    val cardOuterBottomRightBevelAlpha: Float,
+    val cardOuterBottomRightBevelArgb: Int,
+)
+
+/**
+ * Round 86 3:4 双面编辑部晒图卡及同源留声短片「350gsm 实体相纸切面厚棱与双皮肤微倒角」纯 Kotlin 工业材质契约
+ * （零 Android 运行时依赖，100% JVM 可单测）：
+ * 1. 相纸卡底板 `printCardRect` 纸面微弧对角受光线性渐变：
+ *    - `WARM_COTTON`：`#FFFDF9 → #F7F2E8`
+ *    - `DARKROOM_VINYL`：`#F7F3EB → #EBE4D7`
+ * 2. 相纸卡外沿 `2.0px` 四边零重叠微倒角（顶/左受光、底/右压暗，四角互不叠压）：
+ *    - `WARM_COTTON`：顶/左 `#FFFFFF @ 0.72f`、底/右 `#8C745A @ 0.24f`
+ *    - `DARKROOM_VINYL`：顶/左 `#FFFDF8 @ 0.55f`、底/右 `#2C221A @ 0.36f`
+ * 3. 相纸卡底沿 `2.5px` 实体纸芯切面厚棱（Paper Stock Edge）：
+ *    - `WARM_COTTON`：`#DFD3C1`
+ *    - `DARKROOM_VINYL`：`#C9BFA9`
+ * 4. 1080×1440 整卡最外沿 `2.0px` 四边零重叠精印裁切微倒角收口（静态 3:4 晒图卡与留声短片 MP4 全链路自动继承）：
+ *    - `WARM_COTTON`：顶/左 `#FFFFFF @ 0.42f`、底/右 `#5C4834 @ 0.14f`
+ *    - `DARKROOM_VINYL`：顶/左 `#E8D4B0 @ 0.16f`、底/右 `#000000 @ 0.38f`
+ */
+internal object EditorialPrintStockSpec {
+
+    /** 相纸卡外沿微倒角线宽（1080×1440 画布 px）。 */
+    const val PRINT_CARD_BEVEL_WIDTH_PX: Float = 2.0f
+
+    /** 相纸卡底沿实体纸芯切面厚棱高度（1080×1440 画布 px）。 */
+    const val PAPER_STOCK_EDGE_HEIGHT_PX: Float = 2.5f
+
+    /** 3:4 整卡最外沿精印裁切微倒角线宽（1080×1440 画布 px）。 */
+    const val CARD_OUTER_BEVEL_WIDTH_PX: Float = 2.0f
+
+    /** 纸芯切面厚棱紧贴 `printCardRect.bottom` 内外衔接处的内侧咬合深度（px）。 */
+    const val PAPER_STOCK_EDGE_INNER_OVERLAP_PX: Float = 0.5f
+
+    /** 纸芯切面厚棱左右收进边距（贴合 `printCardRect` 4px 圆角不外探）。 */
+    const val PAPER_STOCK_EDGE_HORIZONTAL_INSET_PX: Float = 1.5f
+
+    // --- 暖棉纸（WARM_COTTON）色板与透明度 ---
+    const val WARM_COTTON_PAPER_GRADIENT_START_HEX: String = "#FFFDF9"
+    const val WARM_COTTON_PAPER_GRADIENT_END_HEX: String = "#F7F2E8"
+    const val WARM_COTTON_PRINT_TOP_LEFT_BEVEL_HEX: String = "#FFFFFF"
+    const val WARM_COTTON_PRINT_TOP_LEFT_BEVEL_ALPHA: Float = 0.72f
+    const val WARM_COTTON_PRINT_BOTTOM_RIGHT_BEVEL_HEX: String = "#8C745A"
+    const val WARM_COTTON_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA: Float = 0.24f
+    const val WARM_COTTON_PAPER_STOCK_EDGE_HEX: String = "#DFD3C1"
+    const val WARM_COTTON_CARD_OUTER_TOP_LEFT_BEVEL_HEX: String = "#FFFFFF"
+    const val WARM_COTTON_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA: Float = 0.42f
+    const val WARM_COTTON_CARD_OUTER_BOTTOM_RIGHT_BEVEL_HEX: String = "#5C4834"
+    const val WARM_COTTON_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA: Float = 0.14f
+
+    // --- 暗房黑胶（DARKROOM_VINYL）色板与透明度 ---
+    const val DARKROOM_VINYL_PAPER_GRADIENT_START_HEX: String = "#F7F3EB"
+    const val DARKROOM_VINYL_PAPER_GRADIENT_END_HEX: String = "#EBE4D7"
+    const val DARKROOM_VINYL_PRINT_TOP_LEFT_BEVEL_HEX: String = "#FFFDF8"
+    const val DARKROOM_VINYL_PRINT_TOP_LEFT_BEVEL_ALPHA: Float = 0.55f
+    const val DARKROOM_VINYL_PRINT_BOTTOM_RIGHT_BEVEL_HEX: String = "#2C221A"
+    const val DARKROOM_VINYL_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA: Float = 0.36f
+    const val DARKROOM_VINYL_PAPER_STOCK_EDGE_HEX: String = "#C9BFA9"
+    const val DARKROOM_VINYL_CARD_OUTER_TOP_LEFT_BEVEL_HEX: String = "#E8D4B0"
+    const val DARKROOM_VINYL_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA: Float = 0.16f
+    const val DARKROOM_VINYL_CARD_OUTER_BOTTOM_RIGHT_BEVEL_HEX: String = "#000000"
+    const val DARKROOM_VINYL_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA: Float = 0.38f
+
+    private fun composeArgb(alpha: Float, r: Int, g: Int, b: Int): Int {
+        val aByte = (alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        return (aByte shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+    }
+
+    private fun opaqueArgb(r: Int, g: Int, b: Int): Int {
+        return (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+    }
+
+    /** 解析双皮肤对应的 350gsm 实体相纸切面厚棱、外沿微倒角与整卡裁切收口完整工业材质契约。 */
+    fun resolveStyle(style: ShareCardStyle): EditorialPrintStockStyle {
+        val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
+        return if (isDarkroom) {
+            EditorialPrintStockStyle(
+                paperGradientStartHex = DARKROOM_VINYL_PAPER_GRADIENT_START_HEX,
+                paperGradientStartArgb = opaqueArgb(0xF7, 0xF3, 0xEB),
+                paperGradientEndHex = DARKROOM_VINYL_PAPER_GRADIENT_END_HEX,
+                paperGradientEndArgb = opaqueArgb(0xEB, 0xE4, 0xD7),
+                printCardBevelWidthPx = PRINT_CARD_BEVEL_WIDTH_PX,
+                printCardTopLeftBevelHex = DARKROOM_VINYL_PRINT_TOP_LEFT_BEVEL_HEX,
+                printCardTopLeftBevelAlpha = DARKROOM_VINYL_PRINT_TOP_LEFT_BEVEL_ALPHA,
+                printCardTopLeftBevelArgb = composeArgb(DARKROOM_VINYL_PRINT_TOP_LEFT_BEVEL_ALPHA, 0xFF, 0xFD, 0xF8),
+                printCardBottomRightBevelHex = DARKROOM_VINYL_PRINT_BOTTOM_RIGHT_BEVEL_HEX,
+                printCardBottomRightBevelAlpha = DARKROOM_VINYL_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA,
+                printCardBottomRightBevelArgb = composeArgb(DARKROOM_VINYL_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA, 0x2C, 0x22, 0x1A),
+                paperStockEdgeHeightPx = PAPER_STOCK_EDGE_HEIGHT_PX,
+                paperStockEdgeHex = DARKROOM_VINYL_PAPER_STOCK_EDGE_HEX,
+                paperStockEdgeArgb = opaqueArgb(0xC9, 0xBF, 0xA9),
+                cardOuterBevelWidthPx = CARD_OUTER_BEVEL_WIDTH_PX,
+                cardOuterTopLeftBevelHex = DARKROOM_VINYL_CARD_OUTER_TOP_LEFT_BEVEL_HEX,
+                cardOuterTopLeftBevelAlpha = DARKROOM_VINYL_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA,
+                cardOuterTopLeftBevelArgb = composeArgb(DARKROOM_VINYL_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA, 0xE8, 0xD4, 0xB0),
+                cardOuterBottomRightBevelHex = DARKROOM_VINYL_CARD_OUTER_BOTTOM_RIGHT_BEVEL_HEX,
+                cardOuterBottomRightBevelAlpha = DARKROOM_VINYL_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA,
+                cardOuterBottomRightBevelArgb = composeArgb(DARKROOM_VINYL_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA, 0x00, 0x00, 0x00),
+            )
+        } else {
+            EditorialPrintStockStyle(
+                paperGradientStartHex = WARM_COTTON_PAPER_GRADIENT_START_HEX,
+                paperGradientStartArgb = opaqueArgb(0xFF, 0xFD, 0xF9),
+                paperGradientEndHex = WARM_COTTON_PAPER_GRADIENT_END_HEX,
+                paperGradientEndArgb = opaqueArgb(0xF7, 0xF2, 0xE8),
+                printCardBevelWidthPx = PRINT_CARD_BEVEL_WIDTH_PX,
+                printCardTopLeftBevelHex = WARM_COTTON_PRINT_TOP_LEFT_BEVEL_HEX,
+                printCardTopLeftBevelAlpha = WARM_COTTON_PRINT_TOP_LEFT_BEVEL_ALPHA,
+                printCardTopLeftBevelArgb = composeArgb(WARM_COTTON_PRINT_TOP_LEFT_BEVEL_ALPHA, 0xFF, 0xFF, 0xFF),
+                printCardBottomRightBevelHex = WARM_COTTON_PRINT_BOTTOM_RIGHT_BEVEL_HEX,
+                printCardBottomRightBevelAlpha = WARM_COTTON_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA,
+                printCardBottomRightBevelArgb = composeArgb(WARM_COTTON_PRINT_BOTTOM_RIGHT_BEVEL_ALPHA, 0x8C, 0x74, 0x5A),
+                paperStockEdgeHeightPx = PAPER_STOCK_EDGE_HEIGHT_PX,
+                paperStockEdgeHex = WARM_COTTON_PAPER_STOCK_EDGE_HEX,
+                paperStockEdgeArgb = opaqueArgb(0xDF, 0xD3, 0xC1),
+                cardOuterBevelWidthPx = CARD_OUTER_BEVEL_WIDTH_PX,
+                cardOuterTopLeftBevelHex = WARM_COTTON_CARD_OUTER_TOP_LEFT_BEVEL_HEX,
+                cardOuterTopLeftBevelAlpha = WARM_COTTON_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA,
+                cardOuterTopLeftBevelArgb = composeArgb(WARM_COTTON_CARD_OUTER_TOP_LEFT_BEVEL_ALPHA, 0xFF, 0xFF, 0xFF),
+                cardOuterBottomRightBevelHex = WARM_COTTON_CARD_OUTER_BOTTOM_RIGHT_BEVEL_HEX,
+                cardOuterBottomRightBevelAlpha = WARM_COTTON_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA,
+                cardOuterBottomRightBevelArgb = composeArgb(WARM_COTTON_CARD_OUTER_BOTTOM_RIGHT_BEVEL_ALPHA, 0x5C, 0x48, 0x34),
+            )
+        }
+    }
+
+    /**
+     * 计算矩形四边严格零重叠微倒角几何区域：
+     * - 顶边 `[left, top, right, top + b]` 与底边 `[left, bottom - b, right, bottom]` 覆盖全宽；
+     * - 左边 `[left, top + b, left + b, bottom - b]` 与右边 `[right - b, top + b, right, bottom - b]`
+     *   严格退让 `b`，保证四角零重叠叠加且整圈外沿无缝闭环；
+     * - 非有限值或退化矩形自动安全夹紧返回零面积边界，绝不产出 NaN 或翻转坐标。
+     */
+    fun computeZeroOverlapBevelEdges(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        bevelWidthPx: Float,
+    ): EditorialZeroOverlapBevelEdges {
+        if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite() || !bevelWidthPx.isFinite()) {
+            val empty = EditorialRectBounds(0f, 0f, 0f, 0f)
+            return EditorialZeroOverlapBevelEdges(empty, empty, empty, empty, 0f)
+        }
+        val width = (right - left).coerceAtLeast(0f)
+        val height = (bottom - top).coerceAtLeast(0f)
+        val maxBevel = minOf(width, height) * 0.25f
+        val b = bevelWidthPx.coerceIn(0f, maxBevel)
+        if (b <= 0f) {
+            val empty = EditorialRectBounds(left, top, left, top)
+            return EditorialZeroOverlapBevelEdges(empty, empty, empty, empty, 0f)
+        }
+        return EditorialZeroOverlapBevelEdges(
+            topEdge = EditorialRectBounds(left, top, right, top + b),
+            leftEdge = EditorialRectBounds(left, top + b, left + b, bottom - b),
+            bottomEdge = EditorialRectBounds(left, bottom - b, right, bottom),
+            rightEdge = EditorialRectBounds(right - b, top + b, right, bottom - b),
+            effectiveBevelWidthPx = b,
+        )
+    }
+
+    /**
+     * 计算紧贴 `printCardRect.bottom` 内外衔接处的 `2.5px` 实体纸芯切面厚棱几何边界：
+     * - 纵向跨接 `[cardBottom - 0.5px, cardBottom + 2.0px]`（总高恒定 `2.5px`）；
+     * - 横向左右各内收 `1.5px` 以贴合 `printCardRect` 的 4px 圆角收口。
+     */
+    fun computePaperStockEdgeBounds(
+        cardLeft: Float,
+        cardRight: Float,
+        cardBottom: Float,
+        edgeHeightPx: Float = PAPER_STOCK_EDGE_HEIGHT_PX,
+        innerOverlapPx: Float = PAPER_STOCK_EDGE_INNER_OVERLAP_PX,
+        horizontalInsetPx: Float = PAPER_STOCK_EDGE_HORIZONTAL_INSET_PX,
+    ): EditorialRectBounds {
+        if (!cardLeft.isFinite() || !cardRight.isFinite() || !cardBottom.isFinite() ||
+            !edgeHeightPx.isFinite() || !innerOverlapPx.isFinite() || !horizontalInsetPx.isFinite()
+        ) {
+            return EditorialRectBounds(0f, 0f, 0f, 0f)
+        }
+        val safeHeight = edgeHeightPx.coerceAtLeast(0f)
+        val width = (cardRight - cardLeft).coerceAtLeast(0f)
+        val safeInset = horizontalInsetPx.coerceIn(0f, width * 0.5f)
+        val safeInner = innerOverlapPx.coerceIn(0f, safeHeight)
+        val edgeLeft = cardLeft + safeInset
+        val edgeRight = (cardRight - safeInset).coerceAtLeast(edgeLeft)
+        val edgeTop = cardBottom - safeInner
+        val edgeBottom = edgeTop + safeHeight
+        return EditorialRectBounds(
+            left = edgeLeft,
+            top = edgeTop,
+            right = edgeRight,
+            bottom = edgeBottom,
+        )
+    }
+}
+
+/**
  * 出版级画册装裱明信片离线高分渲染器（Leica FOTOS / Halide Mark II / Glass / MUBI 质感）：
  * - 全程运行于 [Dispatchers.Default]，关键节点均执行 `coroutineContext.ensureActive()` 与 [runSuspendCatching]，保持协程取消安全；
  * - 防 OOM：先 `inJustDecodeBounds = true` 读取尺寸，按 [EditorialShareCardContract.computeInSampleSize] 精确降采样解码原图，
@@ -1433,19 +1685,80 @@ object EditorialShareCardRenderer {
             contactShadowPaint,
         )
 
-        // 胶片相纸底板（暖棉纸 #FDFBF7 / 暗房黑胶温润暖象牙相纸 #F4EFE6）
-        val printPaperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.style = Paint.Style.FILL
-            color = if (isDarkroom) Color.rgb(0xF4, 0xEF, 0xE6) else Color.parseColor(WARM_COTTON_PHOTO_FRAME_PAPER_HEX)
-        }
-        canvas.drawRoundRect(printCardRect, 4f, 4f, printPaperPaint)
-
+        // R86：先绘制外轮廓细线，再填充 350gsm 实体相纸底板微弧对角受光线性渐变（暖棉纸 #FFFDF9 → #F7F2E8 / 暗房黑胶 #F7F3EB → #EBE4D7）
         val printBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
             strokeWidth = 1.5f
             color = if (isDarkroom) Color.parseColor("#3A3129") else Color.parseColor("#E3D8C8")
         }
         canvas.drawRoundRect(printCardRect, 4f, 4f, printBorderPaint)
+
+        val printStockStyle = EditorialPrintStockSpec.resolveStyle(style)
+        val printPaperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.FILL
+            val basePrintPaperArgb = if (isDarkroom) Color.rgb(0xF4, 0xEF, 0xE6) else Color.parseColor(WARM_COTTON_PHOTO_FRAME_PAPER_HEX)
+            color = basePrintPaperArgb
+            shader = LinearGradient(
+                printCardRect.left,
+                printCardRect.top,
+                printCardRect.right,
+                printCardRect.bottom,
+                intArrayOf(
+                    printStockStyle.paperGradientStartArgb,
+                    basePrintPaperArgb,
+                    basePrintPaperArgb,
+                    printStockStyle.paperGradientEndArgb,
+                ),
+                floatArrayOf(0f, 0.24f, 0.76f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRoundRect(printCardRect, 4f, 4f, printPaperPaint)
+
+        // R86：相纸卡外沿 2.0px 四边零重叠微倒角（顶/左受光、底/右压暗，严格裁切于 4px 圆角轮廓内）
+        val printCardBevelEdges = EditorialPrintStockSpec.computeZeroOverlapBevelEdges(
+            left = printCardRect.left,
+            top = printCardRect.top,
+            right = printCardRect.right,
+            bottom = printCardRect.bottom,
+            bevelWidthPx = printStockStyle.printCardBevelWidthPx,
+        )
+        val printCardClipPath = Path().apply {
+            addRoundRect(printCardRect, 4f, 4f, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(printCardClipPath)
+        drawZeroOverlapBevel(
+            canvas = canvas,
+            edges = printCardBevelEdges,
+            topLeftArgb = printStockStyle.printCardTopLeftBevelArgb,
+            bottomRightArgb = printStockStyle.printCardBottomRightBevelArgb,
+        )
+        canvas.restore()
+
+        // R86：紧贴 printCardRect.bottom 内外衔接处的 2.5px 实体纸芯切面厚棱（暖棉纸 #DFD3C1 / 暗房黑胶 #C9BFA9）
+        val paperStockEdgeBounds = EditorialPrintStockSpec.computePaperStockEdgeBounds(
+            cardLeft = cardLeft,
+            cardRight = cardRight,
+            cardBottom = cardBottom,
+        )
+        if (paperStockEdgeBounds.hasPositiveArea()) {
+            val paperStockEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.FILL
+                color = printStockStyle.paperStockEdgeArgb
+            }
+            canvas.drawRoundRect(
+                RectF(
+                    paperStockEdgeBounds.left,
+                    paperStockEdgeBounds.top,
+                    paperStockEdgeBounds.right,
+                    paperStockEdgeBounds.bottom,
+                ),
+                1.25f,
+                1.25f,
+                paperStockEdgePaint,
+            )
+        }
 
         // 胶片正面照片内窗（细白边 24px，底边微宽 28px 稳住视觉重心）
         val photoInsetSide = 24f
@@ -1711,6 +2024,21 @@ object EditorialShareCardRenderer {
             ).toString()
             canvas.drawText(ellipsizedFooterLeft, editorialLeft, footerBaselineY - 14f, footerLeftPaint)
         }
+
+        // R86：3:4（1080×1440）整卡最外沿 2.0px 四边零重叠精印裁切微倒角收口（静态晒图卡与留声短片 MP4 全链路自动继承）
+        val cardOuterBevelEdges = EditorialPrintStockSpec.computeZeroOverlapBevelEdges(
+            left = 0f,
+            top = 0f,
+            right = w,
+            bottom = h,
+            bevelWidthPx = printStockStyle.cardOuterBevelWidthPx,
+        )
+        drawZeroOverlapBevel(
+            canvas = canvas,
+            edges = cardOuterBevelEdges,
+            topLeftArgb = printStockStyle.cardOuterTopLeftBevelArgb,
+            bottomRightArgb = printStockStyle.cardOuterBottomRightBevelArgb,
+        )
 
         return ShareCardDynamicFrameBase(
             baseBitmap = bitmap,
@@ -2437,6 +2765,38 @@ object EditorialShareCardRenderer {
             }
         } finally {
             canvas.restore()
+        }
+    }
+
+    /**
+     * Round 86：按 [EditorialZeroOverlapBevelEdges] 绘制四边严格零重叠微倒角（顶/左受光、底/右压暗）。
+     */
+    private fun drawZeroOverlapBevel(
+        canvas: Canvas,
+        edges: EditorialZeroOverlapBevelEdges,
+        topLeftArgb: Int,
+        bottomRightArgb: Int,
+    ) {
+        if (edges.effectiveBevelWidthPx <= 0f) return
+        val topLeftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = topLeftArgb
+        }
+        val bottomRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = bottomRightArgb
+        }
+        if (edges.topEdge.hasPositiveArea()) {
+            canvas.drawRect(edges.topEdge.left, edges.topEdge.top, edges.topEdge.right, edges.topEdge.bottom, topLeftPaint)
+        }
+        if (edges.leftEdge.hasPositiveArea()) {
+            canvas.drawRect(edges.leftEdge.left, edges.leftEdge.top, edges.leftEdge.right, edges.leftEdge.bottom, topLeftPaint)
+        }
+        if (edges.bottomEdge.hasPositiveArea()) {
+            canvas.drawRect(edges.bottomEdge.left, edges.bottomEdge.top, edges.bottomEdge.right, edges.bottomEdge.bottom, bottomRightPaint)
+        }
+        if (edges.rightEdge.hasPositiveArea()) {
+            canvas.drawRect(edges.rightEdge.left, edges.rightEdge.top, edges.rightEdge.right, edges.rightEdge.bottom, bottomRightPaint)
         }
     }
 
