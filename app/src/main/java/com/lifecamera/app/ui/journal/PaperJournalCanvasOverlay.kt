@@ -1,6 +1,7 @@
 package com.lifecamera.app.ui.journal
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.museum.FrameJournalPreviewBudget
@@ -272,6 +274,8 @@ fun PaperJournalCanvasOverlay(
     strokeWeightPreset: PaperStrokeWeightPreset = PaperStrokeWeightPreset.MEDIUM,
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
     motionPolicy: ReducedMotionPolicy? = null,
+    tactile: TactileEngine? = null,
+    onFrictionDecision: ((PaperFrictionDecision) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resolvedMotionPolicy = motionPolicy ?: remember(context) {
@@ -297,6 +301,11 @@ fun PaperJournalCanvasOverlay(
     val latestOnRewindUndo by rememberUpdatedState(onRewindUndo)
     val latestOnRewindRedo by rememberUpdatedState(onRewindRedo)
     val latestOnRewindActiveChanged by rememberUpdatedState(onRewindActiveChanged)
+    val latestTactile by rememberUpdatedState(tactile)
+    val latestOnFrictionDecision by rememberUpdatedState(onFrictionDecision)
+
+    // 纸面摩擦与离散触觉防抖状态容器（非 Snapshot 状态，更新零 Compose 重组开销）
+    val frictionStateHolder = remember { PaperFrictionStateHolder() }
 
     // 长篇手账渲染与采样预算（依据已提交笔迹总数与热降级档位单调平滑降载）
     val canvasRenderBudget = remember(strokes.size, renderTier) {
@@ -380,6 +389,19 @@ fun PaperJournalCanvasOverlay(
                         )
                         activePoints.add(firstPoint)
                         activeRevision++
+                        val penDownDecision = PaperJournalFrictionSpec.evaluateStrokePenDown(
+                            state = frictionStateHolder.state,
+                            nowMs = down.uptimeMillis,
+                            tool = tool,
+                            renderTier = latestRenderTier,
+                        )
+                        frictionStateHolder.state = penDownDecision.nextState
+                        dispatchPaperFrictionDecision(
+                            tactile = latestTactile,
+                            decision = penDownDecision,
+                            renderTier = latestRenderTier,
+                            onDecision = latestOnFrictionDecision,
+                        )
                         down.consume()
 
                         var abortedByMultiTouch = false
@@ -417,6 +439,22 @@ fun PaperJournalCanvasOverlay(
                                 val distPx = hypot(dx, dy)
                                 val dtMs = (activeChange.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
                                 val velocityPxPerSec = distPx / (dtMs / 1000f)
+                                val distDp = distPx / density.coerceAtLeast(0.5f)
+                                val frictionDecision = PaperJournalFrictionSpec.evaluateStrokeMove(
+                                    state = frictionStateHolder.state,
+                                    distanceDp = distDp,
+                                    deltaTimeMs = dtMs,
+                                    nowMs = activeChange.uptimeMillis,
+                                    tool = tool,
+                                    renderTier = latestRenderTier,
+                                )
+                                frictionStateHolder.state = frictionDecision.nextState
+                                dispatchPaperFrictionDecision(
+                                    tactile = latestTactile,
+                                    decision = frictionDecision,
+                                    renderTier = latestRenderTier,
+                                    onDecision = latestOnFrictionDecision,
+                                )
                                 // 使用 PaperCalligraphyStrokeSpec 速度低通滤波，消除速度尖峰锯齿
                                 smoothedWidthRatio = PaperCalligraphyStrokeSpec.computeVelocityWidthRatio(
                                     tool = tool,
@@ -508,6 +546,22 @@ fun PaperJournalCanvasOverlay(
                                     localRewind = stepResult.state
                                     rewindState = localRewind
 
+                                    val rewindNowMs = multiEvent.changes.firstOrNull()?.uptimeMillis
+                                        ?: SystemClock.uptimeMillis()
+                                    val boundaryDecision = PaperJournalFrictionSpec.evaluateRewindBoundary(
+                                        state = frictionStateHolder.state,
+                                        hitBoundary = localRewind.hitBoundary,
+                                        nowMs = rewindNowMs,
+                                        renderTier = latestRenderTier,
+                                    )
+                                    frictionStateHolder.state = boundaryDecision.nextState
+                                    dispatchPaperFrictionDecision(
+                                        tactile = latestTactile,
+                                        decision = boundaryDecision,
+                                        renderTier = latestRenderTier,
+                                        onDecision = latestOnFrictionDecision,
+                                    )
+
                                     if (localRewind.isActive && !notifiedActive) {
                                         notifiedActive = true
                                         latestOnRewindActiveChanged(true)
@@ -542,6 +596,9 @@ fun PaperJournalCanvasOverlay(
                                 }
                             } finally {
                                 rewindState = PaperRewindGestureState.IDLE
+                                frictionStateHolder.state = PaperJournalFrictionSpec.resetRewindBoundary(
+                                    frictionStateHolder.state,
+                                )
                                 if (notifiedActive) {
                                     latestOnRewindActiveChanged(false)
                                 }
@@ -625,6 +682,21 @@ fun PaperJournalCanvasOverlay(
                         isInteractive = isDrawingEnabled,
                         onSelect = { onSelectLayer(sticker.id) },
                         onTransformCommitted = onStickerTransformCommitted,
+                        onStickerSettled = { settledKind, settledAtMs ->
+                            val settleDecision = PaperJournalFrictionSpec.evaluateStickerSettle(
+                                state = frictionStateHolder.state,
+                                stickerKind = settledKind,
+                                nowMs = settledAtMs,
+                                renderTier = latestRenderTier,
+                            )
+                            frictionStateHolder.state = settleDecision.nextState
+                            dispatchPaperFrictionDecision(
+                                tactile = latestTactile,
+                                decision = settleDecision,
+                                renderTier = latestRenderTier,
+                                onDecision = latestOnFrictionDecision,
+                            )
+                        },
                         onDelete = { onDeleteSelectedLayer(sticker.id) },
                     )
                 }
@@ -858,12 +930,14 @@ private fun StickerCanvasLayerItem(
     isInteractive: Boolean,
     onSelect: () -> Unit,
     onTransformCommitted: (JournalStickerItem) -> Unit,
+    onStickerSettled: (JournalStickerKind, Long) -> Unit = { _, _ -> },
     onDelete: () -> Unit,
 ) {
     val density = LocalDensity.current
     val latestSticker by rememberUpdatedState(sticker)
     val latestOnSelect by rememberUpdatedState(onSelect)
     val latestOnCommit by rememberUpdatedState(onTransformCommitted)
+    val latestOnStickerSettled by rememberUpdatedState(onStickerSettled)
 
     var liveDxPx by remember(sticker.id, sticker.x, sticker.y) { mutableFloatStateOf(0f) }
     var liveDyPx by remember(sticker.id, sticker.x, sticker.y) { mutableFloatStateOf(0f) }
@@ -918,9 +992,11 @@ private fun StickerCanvasLayerItem(
                     var accZoom = 1f
                     var accRot = 0f
                     var moved = false
+                    var lastEventTimeMs = down.uptimeMillis
 
                     while (true) {
                         val event = awaitPointerEvent()
+                        lastEventTimeMs = event.changes.firstOrNull()?.uptimeMillis ?: lastEventTimeMs
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
 
@@ -968,6 +1044,7 @@ private fun StickerCanvasLayerItem(
                         liveZoom = 1f
                         liveRotDelta = 0f
                         latestOnCommit(updated)
+                        latestOnStickerSettled(updated.kind, lastEventTimeMs)
                     }
                 }
             },
@@ -2623,3 +2700,46 @@ private fun DrawScope.drawCachedStrokeCommand(cmd: CachedJournalStrokeDrawCmd) {
         }
     }
 }
+
+private class PaperFrictionStateHolder {
+    var state: PaperStrokeFrictionState = PaperStrokeFrictionState.INITIAL
+}
+
+private fun dispatchPaperFrictionDecision(
+    tactile: TactileEngine?,
+    decision: PaperFrictionDecision,
+    renderTier: CraftRenderTier,
+    onDecision: ((PaperFrictionDecision) -> Unit)?,
+) {
+    if (!decision.shouldEmitAnything) return
+    onDecision?.invoke(decision)
+    val engine = tactile ?: return
+    val paperCue = decision.paperTactileCue
+    if (paperCue != null && decision.shouldEmitAudio && decision.shouldEmitHaptic) {
+        engine.playPaperJournalCue(cue = paperCue, renderTier = renderTier)
+        return
+    }
+    val sound = decision.mechanicalSound
+    val haptic = decision.hapticCue
+    when {
+        decision.shouldEmitAudio && decision.shouldEmitHaptic && sound != null && haptic != null -> {
+            engine.feedback(
+                sound = sound,
+                cue = haptic,
+                volume = decision.audioVolume,
+                rate = decision.audioRate,
+            )
+        }
+        decision.shouldEmitAudio && sound != null -> {
+            engine.play(
+                sound = sound,
+                volume = decision.audioVolume,
+                rate = decision.audioRate,
+            )
+        }
+        decision.shouldEmitHaptic && haptic != null -> {
+            engine.haptic(haptic)
+        }
+    }
+}
+
