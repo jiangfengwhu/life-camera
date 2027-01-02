@@ -67,9 +67,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -118,13 +120,58 @@ internal object PicoAlbumPaginationContract {
 }
 
 /**
+ * Round 87：Pico 内嵌相册加载态三段式纸品店校样占位与批量导入进度条排版契约（纯 Kotlin 可测）：
+ * - 严格守住 `Pico Cam` 暖奶白纸品店色板（`#FBF8F3` / `#FBF7F0` / `#3A2D25` / `#8B7B6D`）；
+ * - 统一规范加载态顶眉标、极细刊物分隔线、中文衬线主标以及批量导入进度条 `tnum` 与 360dp 防撞安全间距。
+ */
+internal object PicoAlbumLoadingAndBatchTypographySpec {
+    const val LOADING_EYEBROW_TEXT: String = "ALBUM · LOADING"
+    const val LOADING_EYEBROW_FONT_SIZE_SP: Float = 9.5f
+    const val LOADING_EYEBROW_LETTER_SPACING_SP: Float = 1.8f
+    const val LOADING_EYEBROW_ALPHA: Float = 0.78f
+    const val LOADING_EYEBROW_FONT_FEATURE_SETTINGS: String = "tnum"
+
+    const val LOADING_DIVIDER_WIDTH_DP: Float = 28f
+    const val LOADING_DIVIDER_HEIGHT_DP: Float = 0.5f
+    const val LOADING_DIVIDER_VERTICAL_GAP_DP: Float = 8f
+    const val LOADING_DIVIDER_COLOR_ARGB: Int = 0xFF3C3026.toInt()
+    const val LOADING_DIVIDER_ALPHA: Float = 0.16f
+
+    const val LOADING_TITLE_TEXT: String = "加载相册中…"
+    const val LOADING_TITLE_FONT_SIZE_SP: Float = 15f
+    const val LOADING_TITLE_LETTER_SPACING_SP: Float = 0.6f
+
+    const val BATCH_PROGRESS_FONT_SIZE_SP: Float = 12.5f
+    const val BATCH_PROGRESS_FONT_FEATURE_SETTINGS: String = "tnum"
+    const val BATCH_PROGRESS_END_PADDING_DP: Float = 10f
+
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val MAX_LINES: Int = 1
+    const val SOFT_WRAP: Boolean = false
+
+    /** Pico Cam 暖奶白纸品店基准底色与主文字墨色，用于 WCAG AA（>= 4.5:1）静态对比度护栏校验。 */
+    const val PICO_WARM_CREAM_SURFACE_ARGB: Int = 0xFFFBF8F3.toInt()
+    const val ALBUM_CARD_SURFACE_ARGB: Int = 0xFFFBF7F0.toInt()
+    const val PRIMARY_INK_ARGB: Int = 0xFF3A2D25.toInt()
+    const val MUTED_INK_ARGB: Int = 0xFF8B7B6D.toInt()
+    const val MIN_WCAG_AA_CONTRAST_RATIO: Double = 4.5
+
+    fun formatBatchProgressText(completedCount: Int, totalCount: Int): String =
+        "正在放入架上 $completedCount/$totalCount"
+}
+
+/**
  * 纯测试/预览态覆盖配置（默认 `null` 时生产路径 100% 不变）：
- * 允许在 Robolectric 实渲或 Compose 预览中直接注入已授权状态、模拟照片列表与初始选中项。
+ * 允许在 Robolectric 实渲或 Compose 预览中直接注入已授权状态、模拟照片列表、加载态与初始选中项。
  */
 internal data class PicoAlbumPreviewOverride(
     val accessState: DarkroomMediaAccessState = DarkroomMediaAccessState.FULL,
     val photos: List<LocalAlbumPhoto> = emptyList(),
     val initialSelectedUris: List<String> = emptyList(),
+    val isLoading: Boolean = false,
+    val onLoadingEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    val onLoadingTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    val onBatchProgressTextLayout: ((TextLayoutResult) -> Unit)? = null,
 )
 
 /**
@@ -243,7 +290,7 @@ internal fun PicoEmbeddedAlbumPage(
 
     var accessState by remember(previewOverride) { mutableStateOf(checkAccessState()) }
     var photos by remember(previewOverride) { mutableStateOf(previewOverride?.photos ?: emptyList()) }
-    var isLoading by remember { mutableStateOf(false) }
+    var isLoading by remember(previewOverride) { mutableStateOf(previewOverride?.isLoading ?: false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var hasMorePages by remember(previewOverride) { mutableStateOf(previewOverride == null) }
     val selectedUris = remember(previewOverride) {
@@ -398,6 +445,9 @@ internal fun PicoEmbeddedAlbumPage(
                     fontFamily = if (count > 0) FontFamily.SansSerif else LifeFonts.DisplaySerif,
                     fontWeight = if (count > 0) FontWeight.Medium else FontWeight.SemiBold,
                     letterSpacing = 0.6.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     style = LocalTextStyle.current.copy(
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -430,6 +480,9 @@ internal fun PicoEmbeddedAlbumPage(
                             color = Color(0xFF5A4839),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -459,6 +512,9 @@ internal fun PicoEmbeddedAlbumPage(
                     color = Color(0xFF4D3E32),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     style = LocalTextStyle.current.copy(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
@@ -496,6 +552,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 1.8.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 fontFeatureSettings = "tnum",
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -509,6 +568,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontFamily = LifeFonts.DisplaySerif,
                             fontWeight = FontWeight.Normal,
                             letterSpacing = 0.8.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -520,6 +582,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -554,6 +619,9 @@ internal fun PicoEmbeddedAlbumPage(
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 0.4.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = LocalTextStyle.current.copy(
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
@@ -579,6 +647,9 @@ internal fun PicoEmbeddedAlbumPage(
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     letterSpacing = 0.4.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = LocalTextStyle.current.copy(
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
@@ -588,14 +659,54 @@ internal fun PicoEmbeddedAlbumPage(
                     }
                 }
                 isLoading && photos.isEmpty() -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize(),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
                     ) {
                         Text(
-                            text = "加载相册中…",
-                            color = inkMuted,
-                            fontSize = 12.5.sp,
+                            text = PicoAlbumLoadingAndBatchTypographySpec.LOADING_EYEBROW_TEXT,
+                            color = inkMuted.copy(alpha = PicoAlbumLoadingAndBatchTypographySpec.LOADING_EYEBROW_ALPHA),
+                            fontSize = PicoAlbumLoadingAndBatchTypographySpec.LOADING_EYEBROW_FONT_SIZE_SP.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = PicoAlbumLoadingAndBatchTypographySpec.LOADING_EYEBROW_LETTER_SPACING_SP.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { previewOverride?.onLoadingEyebrowTextLayout?.invoke(it) },
+                            style = LocalTextStyle.current.copy(
+                                fontFeatureSettings = PicoAlbumLoadingAndBatchTypographySpec.LOADING_EYEBROW_FONT_FEATURE_SETTINGS,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        Spacer(modifier = Modifier.height(PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_VERTICAL_GAP_DP.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_WIDTH_DP.dp)
+                                .height(PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_HEIGHT_DP.dp)
+                                .background(
+                                    Color(PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_COLOR_ARGB)
+                                        .copy(alpha = PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_ALPHA),
+                                ),
+                        )
+                        Spacer(modifier = Modifier.height(PicoAlbumLoadingAndBatchTypographySpec.LOADING_DIVIDER_VERTICAL_GAP_DP.dp))
+                        Text(
+                            text = PicoAlbumLoadingAndBatchTypographySpec.LOADING_TITLE_TEXT,
+                            color = inkPrimary,
+                            fontSize = PicoAlbumLoadingAndBatchTypographySpec.LOADING_TITLE_FONT_SIZE_SP.sp,
+                            fontFamily = LifeFonts.DisplaySerif,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = PicoAlbumLoadingAndBatchTypographySpec.LOADING_TITLE_LETTER_SPACING_SP.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { previewOverride?.onLoadingTitleTextLayout?.invoke(it) },
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 }
@@ -614,6 +725,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 1.8.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 fontFeatureSettings = "tnum",
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -627,6 +741,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontFamily = LifeFonts.Handwriting,
                             fontWeight = FontWeight.Normal,
                             letterSpacing = 0.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -639,6 +756,9 @@ internal fun PicoEmbeddedAlbumPage(
                             lineHeight = 17.sp,
                             letterSpacing = 0.3.sp,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -854,6 +974,9 @@ internal fun PicoEmbeddedAlbumPage(
                                             fontSize = 10.sp,
                                             fontFamily = LifeFonts.TechMono,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = LocalTextStyle.current.copy(
                                                 fontFeatureSettings = "tnum",
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -885,6 +1008,9 @@ internal fun PicoEmbeddedAlbumPage(
                                             color = Color(0xFFFBF8F3).copy(alpha = 0.94f),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = LocalTextStyle.current.copy(
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             ),
@@ -949,11 +1075,25 @@ internal fun PicoEmbeddedAlbumPage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "正在放入架上 ${progress.completedCount}/${progress.totalCount}",
+                        text = PicoAlbumLoadingAndBatchTypographySpec.formatBatchProgressText(
+                            completedCount = progress.completedCount,
+                            totalCount = progress.totalCount,
+                        ),
                         color = inkPrimary,
-                        fontSize = 12.5.sp,
+                        fontSize = PicoAlbumLoadingAndBatchTypographySpec.BATCH_PROGRESS_FONT_SIZE_SP.sp,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { previewOverride?.onBatchProgressTextLayout?.invoke(it) },
+                        style = LocalTextStyle.current.copy(
+                            fontFeatureSettings = PicoAlbumLoadingAndBatchTypographySpec.BATCH_PROGRESS_FONT_FEATURE_SETTINGS,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = PicoAlbumLoadingAndBatchTypographySpec.BATCH_PROGRESS_END_PADDING_DP.dp),
                     )
                     PbrHardwarePillButton(
                         onClick = { onCancelBatchImport() },
@@ -969,6 +1109,9 @@ internal fun PicoEmbeddedAlbumPage(
                             color = inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = LocalTextStyle.current.copy(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -1015,6 +1158,9 @@ internal fun PicoEmbeddedAlbumPage(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         style = LocalTextStyle.current.copy(
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
