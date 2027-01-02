@@ -449,4 +449,72 @@ class EditorialShareCardRendererTest {
             if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
         }
     }
+
+    @Test
+    fun renderDoubleSidedEditorialBitmapRendersMiniaturePbrCassetteStripForVoicedCardsAndPreservesVoicelessFooter() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourcePhoto = createSamplePhotoBitmap()
+        val ts = 1_767_139_200_000L
+
+        assertEquals("00:14", EditorialShareCardRenderer.formatMiniCassetteDuration(14_000L))
+        assertEquals("留声", EditorialShareCardRenderer.formatMiniCassetteDuration(0L))
+
+        try {
+            val warmVoiced = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤，远处渡轮拉响了低沉的汽笛。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            val warmVoiceless = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤，远处渡轮拉响了低沉的汽笛。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = false,
+                voiceDurationMs = 0L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+
+            // 在底栏左侧磁带条区域（x=80..420, y=1304..1352）：
+            // 有语音卡绘制深色哑光黑 PBR 磁带机身（低亮度像素占比高），无语音卡保留亮暖棉纸底色 + 紧凑摄影志文字
+            var darkCassettePixels = 0
+            var amberLedPixels = 0
+            for (y in 1304..1352) {
+                for (x in 80..420) {
+                    val pVoiced = warmVoiced.getPixel(x, y)
+                    val pVoiceless = warmVoiceless.getPixel(x, y)
+                    val rV = Color.red(pVoiced)
+                    val gV = Color.green(pVoiced)
+                    val bV = Color.blue(pVoiced)
+                    if (Color.red(pVoiceless) - rV > 120) {
+                        darkCassettePixels++
+                    }
+                    if (x in 86..108 && rV > 175 && gV in 120..215 && rV - bV > 70) {
+                        amberLedPixels++
+                    }
+                }
+            }
+            assertTrue(
+                "暖棉纸有语音晒图卡底部左侧须绘制微缩哑光黑 PBR 磁带条机身（实际深色差异像素=$darkCassettePixels）",
+                darkCassettePixels > 5_000,
+            )
+            assertTrue(
+                "微缩 PBR 磁带条左侧须包含暖琥珀微光点像素（实际琥珀像素=$amberLedPixels）",
+                amberLedPixels >= 10,
+            )
+
+            warmVoiced.recycle()
+            warmVoiceless.recycle()
+        } finally {
+            if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
+        }
+    }
 }
