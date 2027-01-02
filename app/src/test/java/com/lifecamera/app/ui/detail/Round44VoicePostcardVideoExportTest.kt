@@ -88,17 +88,21 @@ class Round44VoicePostcardVideoExportTest {
             VoicePostcardVideoSpec.VIDEO_BITRATE_BPS in 3_500_000..4_500_000,
         )
 
-        // 2. 时长安全夹紧 [2.5s, 60s]
-        assertEquals(2_500L, VoicePostcardVideoSpec.clampDurationMs(0L))
-        assertEquals(2_500L, VoicePostcardVideoSpec.clampDurationMs(-500L))
-        assertEquals(2_500L, VoicePostcardVideoSpec.clampDurationMs(1_200L))
+        // 2. 时长安全夹紧 [3.0s, 60s]（R46 升级至 3.0s 短视频平台 100% 兼容保底）
+        assertEquals(3_000L, VoicePostcardVideoSpec.clampDurationMs(0L))
+        assertEquals(3_000L, VoicePostcardVideoSpec.clampDurationMs(-500L))
+        assertEquals(3_000L, VoicePostcardVideoSpec.clampDurationMs(1_200L))
         assertEquals(14_000L, VoicePostcardVideoSpec.clampDurationMs(14_000L))
         assertEquals(60_000L, VoicePostcardVideoSpec.clampDurationMs(95_000L))
 
-        // 3. 逐帧 PTS 严格单调递增、双卷轴 1.07x 差速、LED 呼吸界限
+        // 3. 逐帧 PTS 严格单调递增、双卷轴 1.07x 差速、LED 呼吸界限与末尾 0.3s（7 帧）余韵停稳
         val durationMs = 14_000L
+        val activeFrames = VoicePostcardVideoSpec.computeActiveFrames(durationMs)
+        val outroFrames = VoicePostcardVideoSpec.computeOutroHoldFrames()
         val totalFrames = VoicePostcardVideoSpec.computeTotalFrames(durationMs)
-        assertEquals(336, totalFrames)
+        assertEquals(336, activeFrames)
+        assertEquals(7, outroFrames)
+        assertEquals(343, totalFrames)
 
         var prevPtsUs = -1L
         var prevLeftAngle = -1f
@@ -112,7 +116,11 @@ class Round44VoicePostcardVideoExportTest {
                 durationMs = durationMs,
             )
             assertTrue("PTS 必须严格单调递增（frame=$i）", frame.ptsUs > prevPtsUs)
-            assertTrue("左卷轴角度必须单调递增（frame=$i）", frame.leftReelAngleDeg > prevLeftAngle)
+            if (!frame.isOutroHoldFrame) {
+                assertTrue("常规帧左卷轴角度必须单调递增（frame=$i）", frame.leftReelAngleDeg > prevLeftAngle)
+            } else {
+                assertTrue("余韵尾帧左卷轴角度须停稳不倒转（frame=$i）", frame.leftReelAngleDeg >= prevLeftAngle)
+            }
             assertTrue("elapsedMs 必须在 [0, durationMs] 内", frame.elapsedMs in 0L..durationMs)
             assertEquals(
                 "右卷轴须严格保持 28° 初始偏角 + 1.07x 差速",

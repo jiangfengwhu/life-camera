@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -107,6 +108,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,6 +139,7 @@ import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.detail.ShareCardStyle
 import com.lifecamera.app.ui.detail.ShareCardStylePreference
 import com.lifecamera.app.ui.detail.VoicePostcardVideoExporter
+import com.lifecamera.app.ui.detail.VoicePostcardVideoSpec
 import com.lifecamera.app.ui.detail.VoiceVideoExportOutcome
 import com.lifecamera.app.ui.detail.VoiceVideoExportPhase
 import kotlin.math.roundToInt
@@ -3288,7 +3291,8 @@ private fun ShareCardPreviewOverlay(
 
                 // 精密内陷金属滑槽 + 滚花拉丝金属实体拨钮滑块（pbr_toggle_track_recessed + pbr_toggle_thumb_knurled）
                 val hasCompactThreeWayAuxRow = hasVoiceMemo && story.isNotBlank()
-                val styleTabWidthDp = if (hasCompactThreeWayAuxRow) 64.dp else 82.dp
+                val styleTabWidthDp = if (hasCompactThreeWayAuxRow) 66.dp else 82.dp
+                val auxRowSpacingDp = if (hasCompactThreeWayAuxRow) 8.dp else 10.dp
                 val styleTabHeightDp = 30.dp
                 val styleTabGapDp = 2.dp
                 val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
@@ -3304,7 +3308,7 @@ private fun ShareCardPreviewOverlay(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(auxRowSpacingDp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -3443,22 +3447,26 @@ private fun ShareCardPreviewOverlay(
                         val videoTintOverlayState = animateColorAsState(
                             targetValue = when (voiceVideoExportPhase) {
                                 VoiceVideoExportPhase.SAVED -> Color(0xFF2D5A2A).copy(alpha = 0.45f)
-                                VoiceVideoExportPhase.EXPORTING -> Color(0xFF9E6E2E).copy(alpha = 0.28f)
+                                VoiceVideoExportPhase.EXPORTING -> Color(0xFF9E6E2E).copy(alpha = 0.16f)
                                 VoiceVideoExportPhase.IDLE -> Color.Transparent
                             },
                             animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                             label = "sharePreviewVoiceVideoBgColor",
                         )
-                        val exportPercent = (voiceVideoExportProgress * 100f).roundToInt().coerceIn(0, 99)
-                        val videoLabel = when (voiceVideoExportPhase) {
-                            VoiceVideoExportPhase.IDLE -> "留声短片"
-                            VoiceVideoExportPhase.EXPORTING -> "生成中 $exportPercent%"
-                            VoiceVideoExportPhase.SAVED -> "✓ 已存视频"
-                        }
+                        val videoExportProgressAnimState = animateFloatAsState(
+                            targetValue = if (isExportingVideo) voiceVideoExportProgress.coerceIn(0f, 1f) else 0f,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 360f),
+                            label = "sharePreviewVoiceVideoProgressFill",
+                        )
+                        val videoLabel = VoicePostcardVideoSpec.formatVideoActionLabel(
+                            phase = voiceVideoExportPhase,
+                            progressFraction = voiceVideoExportProgress,
+                            compactThreeWayRow = hasCompactThreeWayAuxRow,
+                        )
                         val videoContentDesc = when (voiceVideoExportPhase) {
                             VoiceVideoExportPhase.IDLE -> "导出留声短片"
                             VoiceVideoExportPhase.EXPORTING -> "正在生成留声短片"
-                            VoiceVideoExportPhase.SAVED -> "已存留声短片，轻触分享"
+                            VoiceVideoExportPhase.SAVED -> "已存留声短片，点此分享"
                         }
                         PbrHardwarePillButton(
                             onClick = onExportOrShareVoiceVideo,
@@ -3470,6 +3478,22 @@ private fun ShareCardPreviewOverlay(
                             tactile = tactile,
                             contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 13.dp),
                             capTintOverlayProvider = { videoTintOverlayState.value },
+                            capOverlayContent = if (isExportingVideo) {
+                                {
+                                    // 导出态暗房压制暖琥珀微光进度底纹：纯 Box + graphicsLayer 零重组推进
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = videoExportProgressAnimState.value.coerceIn(0f, 1f)
+                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                            }
+                                            .background(Color(0xFFD89D58).copy(alpha = 0.22f)),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             pressLabel = "sharePreviewVoiceVideoPressScale",
                         ) {
                             Row(
@@ -3492,6 +3516,7 @@ private fun ShareCardPreviewOverlay(
                                     letterSpacing = 0.25.sp,
                                     maxLines = 1,
                                     softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     style = TextStyle(
                                         fontFeatureSettings = "tnum",
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
