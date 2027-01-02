@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.journal
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +78,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.museum.FrameJournalPreviewBudget
 import com.lifecamera.app.ui.museum.MuseumFrameJournalPreviewContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
@@ -95,6 +104,18 @@ private val ObsidianBevelBottomShadow = Color(0xFF000000).copy(alpha = 0.45f)
 private val ObsidianMicroBevelBrush = Brush.verticalGradient(
     colors = listOf(ObsidianBevelTopHighlight, ObsidianBevelBottomShadow),
 )
+
+/** 仅用于同包单测观测 Rewind 指示器组合次数的零开销内部探针；生产环境恒为 null。 */
+internal var paperRewindIndicatorRecompProbe: (() -> Unit)? = null
+
+private fun readPaperCanvasAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
 
 /**
  * 叠加在全屏整张照片之上的 iOS Paper 风格非破坏性手账画布（手绘笔迹 + 贴纸/和纸胶带 + 可拖拽文字便签）。
@@ -132,7 +153,17 @@ fun PaperJournalCanvasOverlay(
     onRewindActiveChanged: (Boolean) -> Unit = {},
     strokeWeightPreset: PaperStrokeWeightPreset = PaperStrokeWeightPreset.MEDIUM,
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    motionPolicy: ReducedMotionPolicy? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedMotionPolicy = motionPolicy ?: remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readPaperCanvasAnimatorDurationScale(context),
+        )
+    }
+    val isReducedMotion = resolvedMotionPolicy.isReducedMotion ||
+        !resolvedMotionPolicy.enableAmbientBreathing
+
     val latestTool by rememberUpdatedState(activeTool)
     val latestInkArgb by rememberUpdatedState(activeInkColorArgb)
     val latestWeightPreset by rememberUpdatedState(strokeWeightPreset)
@@ -512,15 +543,37 @@ fun PaperJournalCanvasOverlay(
             geometry = displayGeometry,
             centroidPx = rewindCentroidPx,
             canvasSizePx = canvasSizePx,
+            isReducedMotion = isReducedMotion,
         )
     }
+}
+
+/**
+ * 轻量内部测试入口：供同包 Robolectric 单测直接驱动双指 Rewind 弧形微指示器验证零重组与减弱动效 `snap()`。
+ */
+@Composable
+internal fun RewindArcMicroIndicatorForTest(
+    visible: Boolean,
+    geometry: PaperRewindArcGeometry,
+    centroidPx: Offset = Offset(540f, 960f),
+    canvasSizePx: IntSize = IntSize(1080, 1920),
+    isReducedMotion: Boolean = false,
+) {
+    RewindArcMicroIndicator(
+        visible = visible,
+        geometry = geometry,
+        centroidPx = centroidPx,
+        canvasSizePx = canvasSizePx,
+        isReducedMotion = isReducedMotion,
+    )
 }
 
 /**
  * iOS Paper 经典双指 Rewind 弧形刻度微指示器：
  * - 使用 `Modifier.drawWithCache` 零分配绘制半透明暖象牙弧线与刻度；
  * - 中心展示等宽 `tnum` 剩余步数刻度；
- * - 松手后通过高阻尼物理弹簧缩放收起，严守零 `fadeIn`/`fadeOut`/`Crossfade`。
+ * - 弹簧进度以 `State<Float>` 延迟下沉至 `Modifier.graphicsLayer` 读取，配合 `derivedStateOf` 收起态卸载，
+ *   实现 60fps 零重组；减弱动效模式下自动切换为 `snap()` 瞬时出现/卸载，严守零渐隐转场。
  */
 @Composable
 private fun RewindArcMicroIndicator(
@@ -528,13 +581,29 @@ private fun RewindArcMicroIndicator(
     geometry: PaperRewindArcGeometry,
     centroidPx: Offset,
     canvasSizePx: IntSize,
+    isReducedMotion: Boolean = false,
 ) {
-    val springProgress by animateFloatAsState(
+    val probe = paperRewindIndicatorRecompProbe
+    if (probe != null) {
+        SideEffect { probe() }
+    }
+
+    val springProgressState: State<Float> = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 460f)
+        },
         label = "paper_rewind_arc_spring",
     )
-    if (springProgress <= 0.02f && !visible) return
+    val latestVisible = rememberUpdatedState(visible)
+    val shouldRender by remember {
+        derivedStateOf {
+            latestVisible.value || springProgressState.value > 0.02f
+        }
+    }
+    if (!shouldRender) return
     if (canvasSizePx.width <= 1 || canvasSizePx.height <= 1) return
 
     val density = LocalDensity.current
@@ -561,9 +630,11 @@ private fun RewindArcMicroIndicator(
             .size(diameterDp)
             .graphicsLayer {
                 transformOrigin = TransformOrigin.Center
-                val s = (0.72f + 0.28f * springProgress).coerceIn(0.01f, 1.08f)
+                val p = springProgressState.value
+                val s = (0.72f + 0.28f * p).coerceIn(0.01f, 1.08f)
                 scaleX = s
                 scaleY = s
+                alpha = p.coerceIn(0f, 1f)
             }
             .drawWithCache {
                 val strokeWidthPx = 2.2.dp.toPx()
