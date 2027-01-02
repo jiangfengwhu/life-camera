@@ -237,7 +237,7 @@ fun PopsaFloatingCircleButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.92f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
@@ -251,6 +251,7 @@ fun PopsaFloatingCircleButton(
         modifier = modifier
             .size(size)
             .graphicsLayer {
+                val pressScale = pressScaleState.value
                 scaleX = pressScale
                 scaleY = pressScale
                 clip = false
@@ -304,7 +305,7 @@ fun PbrCircleActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressedOrActive = isPressed || isActive
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
@@ -318,6 +319,7 @@ fun PbrCircleActionButton(
         modifier = modifier
             .size(size)
             .graphicsLayer {
+                val pressScale = pressScaleState.value
                 scaleX = pressScale
                 scaleY = pressScale
                 alpha = if (enabled) 1f else 0.48f
@@ -372,7 +374,7 @@ fun PbrPillActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressedOrActive = isPressed || isActive
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.965f else 1f,
         animationSpec = spring(
             dampingRatio = 0.80f,
@@ -387,6 +389,7 @@ fun PbrPillActionButton(
             .height(height)
             .widthIn(min = minWidth)
             .graphicsLayer {
+                val pressScale = pressScaleState.value
                 scaleX = pressScale
                 scaleY = pressScale
                 alpha = if (enabled) 1f else 0.48f
@@ -436,7 +439,7 @@ fun PbrMaterialSwatchButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = when {
             isPressed -> 0.92f
             selected -> 1.07f
@@ -454,6 +457,7 @@ fun PbrMaterialSwatchButton(
         modifier = modifier
             .size(size)
             .graphicsLayer {
+                val scale = scaleState.value
                 scaleX = scale
                 scaleY = scale
                 alpha = if (selected) 1f else 0.78f

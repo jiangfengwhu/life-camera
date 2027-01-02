@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -1485,55 +1486,80 @@ internal fun PostcardRackVintageBackCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // === 书写区底栏（左下角纯图标 PBR 物理编辑微开关 + 右下角手写体落款 — 像诉） ===
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // === 底部控件带「隐形防误翻保护垫」（顶部及外沿无痕外扩 16.dp 消费擦边轻触，零视觉偏移、不阻挡按键点击与横向拖拽翻面） ===
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bleedInsets(
+                        start = POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP.dp,
+                        top = POSTCARD_BACK_ANTI_MISFLIP_PAD_TOP_DP.dp,
+                        end = POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP.dp,
+                        bottom = POSTCARD_BACK_ANTI_MISFLIP_PAD_BOTTOM_DP.dp,
+                    )
+                    .pointerInput(isBackEditing) {
+                        if (!isBackEditing) {
+                            detectTapGestures(onTap = {})
+                        }
+                    }
+                    .padding(
+                        start = POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP.dp,
+                        top = POSTCARD_BACK_ANTI_MISFLIP_PAD_TOP_DP.dp,
+                        end = POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP.dp,
+                        bottom = POSTCARD_BACK_ANTI_MISFLIP_PAD_BOTTOM_DP.dp,
+                    ),
             ) {
-                PostcardPhysicalEditMicroSwitch(
-                    isBackEditing = isBackEditing,
-                    tactile = tactile,
-                    onToggleBackEditing = {
-                        tactile?.haptic(if (isBackEditing) HapticCue.CONFIRM else HapticCue.CLICK)
-                        onToggleBackEditing()
-                    },
-                    modifier = Modifier.offset(x = (-5).dp),
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // === 书写区底栏（左下角纯图标 PBR 物理编辑微开关 + 右下角手写体落款 — 像诉） ===
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PostcardPhysicalEditMicroSwitch(
+                            isBackEditing = isBackEditing,
+                            tactile = tactile,
+                            onToggleBackEditing = {
+                                tactile?.haptic(if (isBackEditing) HapticCue.CONFIRM else HapticCue.CLICK)
+                                onToggleBackEditing()
+                            },
+                            modifier = Modifier.offset(x = (-5).dp),
+                        )
 
-                Text(
-                    text = "— 像诉",
-                    color = inkBlue.copy(alpha = 0.68f),
-                    fontSize = 13.sp,
-                    fontFamily = LifeFonts.Handwriting,
-                    letterSpacing = 1.0.sp,
-                    modifier = Modifier
-                        .semantics { contentDescription = "翻回照片正面" }
-                        .clickable(
-                            enabled = !isBackEditing,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onFlipToFront,
-                        ),
-                )
+                        Text(
+                            text = "— 像诉",
+                            color = inkBlue.copy(alpha = 0.68f),
+                            fontSize = 13.sp,
+                            fontFamily = LifeFonts.Handwriting,
+                            letterSpacing = 1.0.sp,
+                            modifier = Modifier
+                                .semantics { contentDescription = "翻回照片正面" }
+                                .clickable(
+                                    enabled = !isBackEditing,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onFlipToFront,
+                                ),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // === 底部 46dp 极简 PBR 精密细条磁带 ===
+                    PostcardCassetteTapeDeck(
+                        cassettePhase = cassettePhase,
+                        reelAngleDegProvider = reelAngleDegProvider,
+                        vuLevelProvider = vuLevelProvider,
+                        elapsedMs = elapsedMs,
+                        totalDurationMs = totalDurationMs,
+                        hasVoiceMemo = hasVoiceMemo,
+                        onToggleRecord = onToggleRecord,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
+                        tactile = tactile,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // === 底部 46dp 极简 PBR 精密细条磁带 ===
-            PostcardCassetteTapeDeck(
-                cassettePhase = cassettePhase,
-                reelAngleDegProvider = reelAngleDegProvider,
-                vuLevelProvider = vuLevelProvider,
-                elapsedMs = elapsedMs,
-                totalDurationMs = totalDurationMs,
-                hasVoiceMemo = hasVoiceMemo,
-                onToggleRecord = onToggleRecord,
-                onTogglePlayPause = onTogglePlayPause,
-                onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
-                tactile = tactile,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
@@ -2138,6 +2164,48 @@ private fun CassetteStripReRecordMicroButton(
                 modifier = Modifier.size(12.dp),
             )
         }
+    }
+}
+
+internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_TOP_DP: Float = 16f
+internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP: Float = 16f
+internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_BOTTOM_DP: Float = 16f
+
+/**
+ * 四向无痕外扩修饰符：将透明防误翻触摸保护垫向四周外扩指定 dp 并按负坐标放置，
+ * 对外回报的布局宽高与原控件 100% 一致，确保零视觉布局偏移。
+ */
+private fun Modifier.bleedInsets(
+    start: Dp = 0.dp,
+    top: Dp = 0.dp,
+    end: Dp = 0.dp,
+    bottom: Dp = 0.dp,
+): Modifier = this.layout { measurable, constraints ->
+    val startPx = start.roundToPx()
+    val topPx = top.roundToPx()
+    val endPx = end.roundToPx()
+    val bottomPx = bottom.roundToPx()
+    val extraWidthPx = startPx + endPx
+    val extraHeightPx = topPx + bottomPx
+    val expandedConstraints = constraints.copy(
+        minWidth = (constraints.minWidth + extraWidthPx).coerceAtLeast(0),
+        maxWidth = if (constraints.hasBoundedWidth) {
+            (constraints.maxWidth + extraWidthPx).coerceAtLeast(0)
+        } else {
+            constraints.maxWidth
+        },
+        minHeight = (constraints.minHeight + extraHeightPx).coerceAtLeast(0),
+        maxHeight = if (constraints.hasBoundedHeight) {
+            (constraints.maxHeight + extraHeightPx).coerceAtLeast(0)
+        } else {
+            constraints.maxHeight
+        },
+    )
+    val placeable = measurable.measure(expandedConstraints)
+    val reportedWidth = (placeable.width - extraWidthPx).coerceIn(constraints.minWidth, constraints.maxWidth)
+    val reportedHeight = (placeable.height - extraHeightPx).coerceIn(constraints.minHeight, constraints.maxHeight)
+    layout(reportedWidth, reportedHeight) {
+        placeable.placeRelative(x = -startPx, y = -topPx)
     }
 }
 
