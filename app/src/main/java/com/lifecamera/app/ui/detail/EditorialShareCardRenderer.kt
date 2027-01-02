@@ -298,6 +298,17 @@ object EditorialShareCardRenderer {
     }
 
     /**
+     * 格式化 3:4 晒图卡微缩 PBR 磁带条观察窗内的等宽 `tnum` 时长（如 `00:14`，无时长时优雅回退 `留声`）。
+     */
+    fun formatMiniCassetteDuration(voiceDurationMs: Long): String {
+        if (voiceDurationMs <= 0L) return "留声"
+        val totalSec = (voiceDurationMs / 1000L).coerceAtLeast(1L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return "%02d:%02d".format(java.util.Locale.US, mins, secs)
+    }
+
+    /**
      * 在 [Dispatchers.Default] 上异步渲染并缓存小红书 3:4（1080×1440）双面编辑感晒图卡 [Bitmap]：
      * - 命中轻量内存缓存时零重绘直接返回，保证晒图预览浮层与保存/分享秒开；
      * - 风格、序号、故事、地点、留声时长或源图变动时自动失效重绘。
@@ -714,6 +725,7 @@ object EditorialShareCardRenderer {
         val editorialWidth = editorialRight - editorialLeft
 
         val serifTypeface = loadTypefaceOrFallback(context, R.font.lxgw_wenkai, Typeface.SERIF)
+        val handwritingTypeface = loadTypefaceOrFallback(context, R.font.yozai_handwriting, serifTypeface)
         val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
 
         // 2B. 暗房黑胶风格专属「EXIF 摄影志微标」：仅当包含真实拍摄参数时在照片底边与分割线间克制呈现
@@ -789,21 +801,21 @@ object EditorialShareCardRenderer {
         }
         cursorY += 44f
 
-        // 3B. 用户故事摘录（空故事时优雅隐藏，绝不注入 AI 占位词）
+        // 3B. 用户故事摘录（接入 R36 同源 Yozai 手写体，暖棉纸深炭墨 / 暗房黑胶暖象牙白，空故事时优雅隐藏）
         val cleanStory = EditorialShareCardContract.sanitizeShareCardTitle(story)
         if (cleanStory.isNotEmpty()) {
             val storyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                color = if (isDarkroom) Color.parseColor("#F2EAE0") else Color.parseColor("#2A221B")
-                textSize = 36f
-                typeface = serifTypeface
-                letterSpacing = 0.02f
+                color = if (isDarkroom) Color.parseColor("#F4ECE0") else Color.parseColor("#241E19")
+                textSize = 38f
+                typeface = handwritingTypeface
+                letterSpacing = 0.03f
             }
             val storyLayout = StaticLayout.Builder
                 .obtain(cleanStory, 0, cleanStory.length, storyPaint, editorialWidth.roundToInt().coerceAtLeast(1))
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setMaxLines(3)
                 .setEllipsize(TextUtils.TruncateAt.END)
-                .setLineSpacing(0f, 1.42f)
+                .setLineSpacing(0f, 1.50f)
                 .build()
             canvas.save()
             canvas.translate(editorialLeft, cursorY)
@@ -812,7 +824,7 @@ object EditorialShareCardRenderer {
             cursorY += storyLayout.height + 36f
         }
 
-        // 3B-2. 故事正文下方与底部 SIDE A 留声微印记之间的 1px 极细分隔线（暖棉纸 #E5DAC8 / 暗房黑胶 #4A3E33）
+        // 3B-2. 故事正文下方与底部留声微缩磁带条之间的 1px 极细分隔线（暖棉纸 #E5DAC8 / 暗房黑胶 #4A3E33）
         val footerBaselineY = 1358f
         val footerRuleY = (footerBaselineY - 82f).coerceAtLeast(cursorY.coerceAtMost(1276f))
         val footerHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -821,105 +833,32 @@ object EditorialShareCardRenderer {
         }
         canvas.drawLine(editorialLeft, footerRuleY, editorialRight, footerRuleY, footerHairlinePaint)
 
-        // 3C. 底部区：左侧复古卡带缩略时长条（仅有语音时绘制）+ 右下克制「— 像诉」衬线落款
+        // 3C. 底部区：左侧微缩哑光黑双卷轴实体 PBR 磁带条（仅有语音时绘制，同源复用 R36 高清 PBR 资产）+ 右下克制「— 像诉」手写落款
         val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
         if (showCassetteStrip) {
             val stripTop = (footerBaselineY - 58f).coerceAtLeast((footerRuleY + 20f).coerceAtMost(1300f))
             val stripHeight = 56f
-            val stripWidth = 376f
+            val stripWidth = 348f
             val stripRect = RectF(editorialLeft, stripTop, editorialLeft + stripWidth, stripTop + stripHeight)
-
-            // 卡带条底色与微描边（暖棉纸 #EAE0D0 / 暗房黑胶深炭褐 #2A231E）
-            val stripBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.FILL
-                color = if (isDarkroom) Color.parseColor("#2A231E") else Color.parseColor("#EAE0D0")
-            }
-            canvas.drawRoundRect(stripRect, 14f, 14f, stripBgPaint)
-            // 凹印压痕内微边（暖棉纸：上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f；暗房黑胶：0.5dp/1.5px 暖金微凹边 #D4B88C @ 0.32f）
-            val stripInnerRect = RectF(
-                stripRect.left + 0.75f,
-                stripRect.top + 0.75f,
-                stripRect.right - 0.75f,
-                stripRect.bottom - 0.75f,
+            drawMiniaturePbrCassetteStrip(
+                context = context,
+                canvas = canvas,
+                stripRect = stripRect,
+                isDarkroom = isDarkroom,
+                voiceDurationMs = voiceDurationMs,
+                monoTypeface = monoTypeface,
             )
-            val stripBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-                shader = LinearGradient(
-                    stripInnerRect.left,
-                    stripInnerRect.top,
-                    stripInnerRect.left,
-                    stripInnerRect.bottom,
-                    if (isDarkroom) {
-                        Color.argb((255 * 0.52f).roundToInt(), 0x10, 0x0C, 0x08)
-                    } else {
-                        Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64)
-                    },
-                    if (isDarkroom) {
-                        Color.argb((255 * 0.32f).roundToInt(), 0xD4, 0xB8, 0x8C)
-                    } else {
-                        Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF)
-                    },
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRoundRect(stripInnerRect, 13.5f, 13.5f, stripBorderPaint)
-
-            // 迷你复古双磁带卷轴图标
-            val reelCy = stripRect.centerY()
-            val reelColor = if (isDarkroom) Color.parseColor("#D4B896") else Color.parseColor("#5A4A3B")
-            val reelOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE
-                strokeWidth = 2.2f
-                color = reelColor
-            }
-            val reelHubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.FILL
-                color = reelColor
-            }
-            val leftReelCx = stripRect.left + 32f
-            val rightReelCx = stripRect.left + 58f
-            canvas.drawCircle(leftReelCx, reelCy, 9f, reelOuterPaint)
-            canvas.drawCircle(leftReelCx, reelCy, 3f, reelHubPaint)
-            canvas.drawCircle(rightReelCx, reelCy, 9f, reelOuterPaint)
-            canvas.drawCircle(rightReelCx, reelCy, 3f, reelHubPaint)
-
-            // SIDE A · 00:14 等宽计时文案
-            val cassetteLabel = formatCassetteShareDuration(voiceDurationMs)
-            val cassetteTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                color = if (isDarkroom) Color.parseColor("#EDE3D5") else Color.parseColor("#3B3026")
-                textSize = 21f
-                typeface = monoTypeface
-                fontFeatureSettings = "tnum"
-                letterSpacing = 0.05f
-            }
-            val fm = cassetteTextPaint.fontMetrics
-            val textBaselineY = reelCy - (fm.ascent + fm.descent) * 0.5f
-            canvas.drawText(cassetteLabel, stripRect.left + 80f, textBaselineY, cassetteTextPaint)
-
-            // 右端极简静默声波微刻度
-            val waveBarHeights = floatArrayOf(8f, 16f, 12f, 20f, 14f, 9f)
-            val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.FILL
-                color = if (isDarkroom) Color.parseColor("#B59B7C") else Color.parseColor("#8C7761")
-            }
-            var waveX = stripRect.right - 56f
-            for (barH in waveBarHeights) {
-                val barRect = RectF(waveX, reelCy - barH * 0.5f, waveX + 3.2f, reelCy + barH * 0.5f)
-                canvas.drawRoundRect(barRect, 1.6f, 1.6f, wavePaint)
-                waveX += 7.2f
-            }
         }
 
-        // 右下角克制衬线落款「— 像诉」（同步明信片背面日系手写署名韵律，与正文自然拉开明度层次）
+        // 右下角克制手写落款「— 像诉」（同步明信片背面 Yozai 手写署名韵律，与正文自然拉开明度层次）
         val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = if (isDarkroom) {
                 Color.argb((255 * 0.78f).roundToInt(), 0xCB, 0xB8, 0x98)
             } else {
                 Color.argb((255 * 0.76f).roundToInt(), 0x3E, 0x32, 0x28)
             }
-            textSize = 26f
-            typeface = serifTypeface
+            textSize = 28f
+            typeface = handwritingTypeface
             letterSpacing = 0.08f
             textAlign = Paint.Align.RIGHT
         }
@@ -956,6 +895,276 @@ object EditorialShareCardRenderer {
         }
 
         return bitmap
+    }
+
+    /**
+     * 在 3:4 导出晒图卡底栏左侧绘制与 R36/R37 背面同源的微缩哑光黑/拉丝金属双卷轴实体 PBR 磁带条：
+     * - 复用 `pbr_cassette_strip_shell`、`pbr_cassette_micro_reel`、`pbr_cassette_strip_glass` 高清贴图并高保真抗锯齿绘制；
+     * - 暖棉纸与暗房黑胶双皮肤分别适配融纸接触影与凹印/暖金微倒角，确保如实体压印于相纸之上；
+     * - 左侧叠印暖琥珀微光点 LED，中段烟熏亚克力观察窗内嵌双微卷轴、深氧化铁磁带丝与清晰 `tnum` 时长读数。
+     */
+    private fun drawMiniaturePbrCassetteStrip(
+        context: Context,
+        canvas: Canvas,
+        stripRect: RectF,
+        isDarkroom: Boolean,
+        voiceDurationMs: Long,
+        monoTypeface: Typeface,
+    ) {
+        val cornerRadius = 13f
+        val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+        // 1. 双皮肤融纸接触影与外围压印浅槽（让微缩黑胶磁带标牌自然嵌入相纸而非漂浮贴图）
+        val softShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (isDarkroom) Color.argb(128, 0x05, 0x03, 0x02) else Color.argb(40, 0x3A, 0x2A, 0x1A)
+        }
+        canvas.drawRoundRect(
+            RectF(stripRect.left + 1.5f, stripRect.top + 3.5f, stripRect.right + 1.5f, stripRect.bottom + 4.5f),
+            cornerRadius + 1f,
+            cornerRadius + 1f,
+            softShadowPaint,
+        )
+        val tightShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (isDarkroom) Color.argb(156, 0x02, 0x01, 0x01) else Color.argb(56, 0x24, 0x1A, 0x10)
+        }
+        canvas.drawRoundRect(
+            RectF(stripRect.left + 0.5f, stripRect.top + 1.5f, stripRect.right + 0.5f, stripRect.bottom + 2.0f),
+            cornerRadius,
+            cornerRadius,
+            tightShadowPaint,
+        )
+
+        // 2. 暖枪灰/哑光黑拉丝铝磁带机身 PBR 贴图（严格回收 Bitmap，并提供安全 fallback）
+        val shellBmp = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_strip_shell)
+        }.getOrNull()
+        val clipPath = Path().apply {
+            addRoundRect(stripRect, cornerRadius, cornerRadius, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        if (shellBmp != null) {
+            try {
+                val inset = 5.coerceAtMost((shellBmp.width / 8).coerceAtMost(shellBmp.height / 8))
+                val src = Rect(
+                    inset,
+                    inset,
+                    (shellBmp.width - inset).coerceAtLeast(inset + 1),
+                    (shellBmp.height - inset).coerceAtLeast(inset + 1),
+                )
+                canvas.drawBitmap(shellBmp, src, stripRect, bitmapPaint)
+            } finally {
+                if (!shellBmp.isRecycled) shellBmp.recycle()
+            }
+        } else {
+            val fallbackShellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                shader = LinearGradient(
+                    stripRect.left,
+                    stripRect.top,
+                    stripRect.left,
+                    stripRect.bottom,
+                    Color.parseColor("#322E2A"),
+                    Color.parseColor("#1D1A18"),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(stripRect, cornerRadius, cornerRadius, fallbackShellPaint)
+        }
+
+        // 3. 左侧暖琥珀微光点 LED（模拟通电留声硬件指示灯）
+        val centerY = stripRect.centerY()
+        val ledCx = stripRect.left + 21f
+        val ledGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = RadialGradient(
+                ledCx,
+                centerY,
+                9f,
+                intArrayOf(
+                    Color.argb(158, 0xE8, 0xA8, 0x49),
+                    Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(ledCx, centerY, 9f, ledGlowPaint)
+        val ledCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#F2BE68")
+        }
+        canvas.drawCircle(ledCx, centerY, 2.8f, ledCorePaint)
+
+        // 4. 中右段内陷烟熏亚克力观察窗（双微卷轴 PBR + 深氧化铁磁带丝 + 清晰 tnum 时长 + 38° 玻璃折光）
+        val windowRect = RectF(
+            stripRect.left + 38f,
+            stripRect.top + 10f,
+            stripRect.right - 13f,
+            stripRect.bottom - 10f,
+        )
+        val windowCorner = 7.5f
+        val windowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#151210")
+        }
+        canvas.drawRoundRect(windowRect, windowCorner, windowCorner, windowBgPaint)
+
+        // 观察窗内部：左卷轴 + 氧化铁磁带丝 + 右卷轴（偏转 28° 呈现真实机械错位感）
+        val reelDiameter = 24f
+        val reelRadius = reelDiameter * 0.5f
+        val leftReelCx = windowRect.left + 23f
+        val rightReelCx = leftReelCx + 68f
+
+        val tapeRibbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f
+            color = Color.parseColor("#5C3E2C")
+        }
+        canvas.drawLine(leftReelCx + reelRadius - 3f, centerY, rightReelCx - reelRadius + 3f, centerY, tapeRibbonPaint)
+        val tapeHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+            color = Color.argb(120, 0x9C, 0x73, 0x56)
+        }
+        canvas.drawLine(
+            leftReelCx + reelRadius - 2f,
+            centerY - 0.8f,
+            rightReelCx - reelRadius + 2f,
+            centerY - 0.8f,
+            tapeHighlightPaint,
+        )
+
+        val reelBmp = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_micro_reel)
+        }.getOrNull()
+        if (reelBmp != null) {
+            try {
+                val rInset = 5.coerceAtMost((reelBmp.width / 8).coerceAtMost(reelBmp.height / 8))
+                val reelSrc = Rect(
+                    rInset,
+                    rInset,
+                    (reelBmp.width - rInset).coerceAtLeast(rInset + 1),
+                    (reelBmp.height - rInset).coerceAtLeast(rInset + 1),
+                )
+                val leftReelDst = RectF(leftReelCx - reelRadius, centerY - reelRadius, leftReelCx + reelRadius, centerY + reelRadius)
+                canvas.drawBitmap(reelBmp, reelSrc, leftReelDst, bitmapPaint)
+
+                canvas.save()
+                canvas.rotate(28f, rightReelCx, centerY)
+                val rightReelDst = RectF(rightReelCx - reelRadius, centerY - reelRadius, rightReelCx + reelRadius, centerY + reelRadius)
+                canvas.drawBitmap(reelBmp, reelSrc, rightReelDst, bitmapPaint)
+                canvas.restore()
+            } finally {
+                if (!reelBmp.isRecycled) reelBmp.recycle()
+            }
+        } else {
+            val fallbackReelOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.4f
+                color = Color.parseColor("#D9CEBE")
+            }
+            val fallbackReelHub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#D9CEBE")
+            }
+            canvas.drawCircle(leftReelCx, centerY, 9.5f, fallbackReelOuter)
+            canvas.drawCircle(leftReelCx, centerY, 3.2f, fallbackReelHub)
+            canvas.drawCircle(rightReelCx, centerY, 9.5f, fallbackReelOuter)
+            canvas.drawCircle(rightReelCx, centerY, 3.2f, fallbackReelHub)
+        }
+
+        // 清晰等宽 tnum 时长读数（如 00:14）
+        val durationText = formatMiniCassetteDuration(voiceDurationMs)
+        val durationPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.parseColor("#EDE3D5")
+            textSize = 21f
+            typeface = monoTypeface
+            fontFeatureSettings = "tnum"
+            letterSpacing = 0.06f
+            textAlign = Paint.Align.RIGHT
+        }
+        val fm = durationPaint.fontMetrics
+        val textBaselineY = centerY - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(durationText, windowRect.right - 13f, textBaselineY, durationPaint)
+
+        // 38° 斜向烟熏亚克力玻璃折光 PBR 覆盖层
+        val glassBmp = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_strip_glass)
+        }.getOrNull()
+        if (glassBmp != null) {
+            try {
+                val gxInset = 9.coerceAtMost(glassBmp.width / 8)
+                val gyInset = 7.coerceAtMost(glassBmp.height / 8)
+                val glassSrc = Rect(
+                    gxInset,
+                    gyInset,
+                    (glassBmp.width - gxInset).coerceAtLeast(gxInset + 1),
+                    (glassBmp.height - gyInset).coerceAtLeast(gyInset + 1),
+                )
+                val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    alpha = 215
+                }
+                val windowClip = Path().apply {
+                    addRoundRect(windowRect, windowCorner, windowCorner, Path.Direction.CW)
+                }
+                canvas.save()
+                canvas.clipPath(windowClip)
+                canvas.drawBitmap(glassBmp, glassSrc, windowRect, glassPaint)
+                canvas.restore()
+            } finally {
+                if (!glassBmp.isRecycled) glassBmp.recycle()
+            }
+        }
+
+        // 观察窗内凹微边
+        val windowRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+            shader = LinearGradient(
+                windowRect.left,
+                windowRect.top,
+                windowRect.left,
+                windowRect.bottom,
+                Color.argb(216, 0x0A, 0x08, 0x07),
+                Color.argb(108, 0x7A, 0x72, 0x67),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRoundRect(windowRect, windowCorner, windowCorner, windowRimPaint)
+        canvas.restore()
+
+        // 5. 外沿融纸压印微边（暖棉纸：上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f；暗房黑胶：暖金微倒角 #D4B88C @ 0.32f）
+        val stripInnerRect = RectF(
+            stripRect.left + 0.75f,
+            stripRect.top + 0.75f,
+            stripRect.right - 0.75f,
+            stripRect.bottom - 0.75f,
+        )
+        val stripBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            shader = LinearGradient(
+                stripInnerRect.left,
+                stripInnerRect.top,
+                stripInnerRect.left,
+                stripInnerRect.bottom,
+                if (isDarkroom) {
+                    Color.argb((255 * 0.52f).roundToInt(), 0x10, 0x0C, 0x08)
+                } else {
+                    Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64)
+                },
+                if (isDarkroom) {
+                    Color.argb((255 * 0.32f).roundToInt(), 0xD4, 0xB8, 0x8C)
+                } else {
+                    Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF)
+                },
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRoundRect(stripInnerRect, cornerRadius - 0.5f, cornerRadius - 0.5f, stripBorderPaint)
     }
 
     private fun drawEditorialShareCard(

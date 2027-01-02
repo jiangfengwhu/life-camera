@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -3373,7 +3374,7 @@ private fun ShareCardPreviewOverlay(
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillBgColor",
                 )
-                val savePillContentColor by animateColorAsState(
+                val savePillContentColorState = animateColorAsState(
                     targetValue = if (isSavedSuccess) Color(0xFF234221) else Color(0xFF241C16),
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillContentColor",
@@ -3393,33 +3394,11 @@ private fun ShareCardPreviewOverlay(
                     pressLabel = "sharePreviewSavePressScale",
                     modifier = Modifier.weight(1f),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!isSavedSuccess) {
-                            Icon(
-                                imageVector = MuseumVectorIcons.SaveDownload,
-                                contentDescription = null,
-                                tint = savePillContentColor,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        Text(
-                            text = when {
-                                isSavedSuccess -> "✓ 已存相册"
-                                isSaving -> "保存中…"
-                                else -> "保存晒图卡"
-                            },
-                            color = savePillContentColor,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.4.sp,
-                            style = TextStyle(
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
+                    SharePreviewSavePillContent(
+                        isSavedSuccess = isSavedSuccess,
+                        isSaving = isSaving,
+                        contentColorState = savePillContentColorState,
+                    )
                 }
 
                 // 右键：暖黄铜车削金属立体长键（52.dp 含阴影外框 + 锁定纯深炭 #1C1612 高对比字色与图标）
@@ -3460,6 +3439,42 @@ private fun ShareCardPreviewOverlay(
             }
             }
         }
+    }
+}
+
+@Composable
+private fun SharePreviewSavePillContent(
+    isSavedSuccess: Boolean,
+    isSaving: Boolean,
+    contentColorState: State<Color>,
+) {
+    val contentColor = contentColorState.value
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!isSavedSuccess) {
+            Icon(
+                imageVector = MuseumVectorIcons.SaveDownload,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = when {
+                isSavedSuccess -> "✓ 已存相册"
+                isSaving -> "保存中…"
+                else -> "保存晒图卡"
+            },
+            color = contentColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.4.sp,
+            style = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
     }
 }
 
