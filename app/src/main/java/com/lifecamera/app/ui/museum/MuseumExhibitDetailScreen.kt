@@ -18,7 +18,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -662,12 +662,15 @@ fun MuseumExhibitDetailScreen(
     val sharePreviewProgress = remember(activeRecord.id) { Animatable(0f) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
-    // 新拍/新导入照片详情页自动像素针瀑布显影 -> 自动丝滑回架状态
+    // 新拍/新导入照片详情页自动像素针瀑布显影 -> 赏片停顿 -> 自动丝滑回架状态（0.002f 跨过 IDLE_START_THRESHOLD 防首帧闪原图）
     var autoPutBackCancelled by remember(activeRecord.id, autoDevelopAndPutBack) { mutableStateOf(false) }
     val developProgressAnim = remember(activeRecord.id, autoDevelopAndPutBack) {
-        Animatable(if (autoDevelopAndPutBack && !motionPolicy.useInstantDeckSnap) 0f else 1f)
+        Animatable(if (autoDevelopAndPutBack && !motionPolicy.useInstantDeckSnap) 0.002f else 1f)
     }
-    var developTimeSeconds by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    val developTimeSecondsState = remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    val developProgressProvider = remember(developProgressAnim) { { developProgressAnim.value } }
+    val developTimeSecondsProvider = remember(developTimeSecondsState) { { developTimeSecondsState.floatValue } }
+    val developSettleBreathScale = remember(activeRecord.id) { Animatable(1f) }
 
     var exifSnapshot by remember(activeRecord.id) { mutableStateOf<PhotoExifSnapshot?>(null) }
     LaunchedEffect(activeRecord.id, activeRecord.photoPath) {
@@ -949,38 +952,54 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
-    // 拍照/选图自动进入详情页：完整像素针瀑布显影 -> 短暂停顿 480ms -> 自动丝滑回架（用户触控立即取消自动回架）
+    // 拍照/选图自动进入详情页：完整 1650ms 像素针瀑布显影 -> 定格微呼吸与确认手感 -> 600ms 赏片停顿 -> 自动丝滑回架（用户触控立即取消自动回架）
     LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
         if (!autoDevelopAndPutBack) return@LaunchedEffect
         if (motionPolicy.useInstantDeckSnap) {
             developProgressAnim.snapTo(1f)
-            delay(480L)
+            delay(600L)
             if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
                 triggerPutBackToRack()
             }
             return@LaunchedEffect
         }
+        developTimeSecondsState.floatValue = 0f
+        developSettleBreathScale.snapTo(1f)
+        // t = 0ms：越过 IDLE_START_THRESHOLD = 0.001f 起跑，首帧即进入黑曜石暗房光核点燃态，绝不闪现原图
+        developProgressAnim.snapTo(0.002f)
+        tactile.haptic(HapticCue.TICK)
         val shaderTimeJob = launch {
             var lastNanos = withFrameNanos { it }
-            while (developProgressAnim.value < 0.999f) {
+            while (developProgressAnim.value < PhotoDissolveRebuildShader.COMPLETION_ZERO_THRESHOLD) {
                 withFrameNanos { now ->
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     lastNanos = now
-                    developTimeSeconds += dt
+                    developTimeSecondsState.floatValue += dt
                 }
             }
         }
-        developProgressAnim.snapTo(0f)
         developProgressAnim.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = 1280,
-                easing = FastOutSlowInEasing,
+                durationMillis = PhotoDissolveRebuildShader.TOTAL_DURATION_MS,
+                easing = LinearEasing,
             ),
         )
         shaderTimeJob.cancel()
-        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.62f)
-        delay(480L)
+        // t = 1650ms：锐利定格成片确认手感 + 克制 1.0f -> 1.012f -> 1.0f 微呼吸（graphicsLayer 延迟读值零重组）
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CONFIRM, volume = 0.68f)
+        launch {
+            developSettleBreathScale.animateTo(
+                targetValue = 1.012f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+            )
+            developSettleBreathScale.animateTo(
+                targetValue = 1.0f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+            )
+        }
+        // t = 1650..2250ms：600ms 赏片停顿（期间任意触控/翻面/菜单立即取消自动回架留驻）
+        delay(600L)
         if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
             triggerPutBackToRack()
         }
@@ -1969,7 +1988,7 @@ fun MuseumExhibitDetailScreen(
                             val swipeDownScale = 1f - (1f - swipeDownTransform.scale) * p
                             translationX = animatedTx
                             translationY = animatedTy + swipeDownTy - backEditImeLiftDpState.value.toPx()
-                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale
+                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale * developSettleBreathScale.value
                             // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
                             scaleX = s * 1.48f
                             scaleY = s * 1.44f
@@ -2028,7 +2047,7 @@ fun MuseumExhibitDetailScreen(
                                 } else {
                                     1f
                                 }
-                                val s = animatedScale * flipRenderState.liftScale * swipeDownScale
+                                val s = animatedScale * flipRenderState.liftScale * swipeDownScale * developSettleBreathScale.value
                                 scaleX = s
                                 scaleY = s
                                 rotationY = flipRotationY
@@ -2089,7 +2108,7 @@ fun MuseumExhibitDetailScreen(
                             val swipeDownScale = 1f - (1f - swipeDownTransform.scale) * p
                             translationX = animatedTx
                             translationY = animatedTy + swipeDownTy
-                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale
+                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale * developSettleBreathScale.value
                             scaleX = s
                             scaleY = s
                             rotationY = flipRotationY
@@ -2123,8 +2142,8 @@ fun MuseumExhibitDetailScreen(
                         isJournalEditing = isJournalEditing,
                         journalUiState = journalUiState,
                         renderTier = craftRenderBudget.tier,
-                        developProgress = developProgressAnim.value,
-                        developTimeSeconds = developTimeSeconds,
+                        developProgressProvider = developProgressProvider,
+                        developTimeSecondsProvider = developTimeSecondsProvider,
                         pullOutProgressProvider = pullOutProgressProvider,
                         startScale = startScale,
                         onStrokeCommitted = { stroke ->
@@ -2498,8 +2517,8 @@ private fun PostcardRackFrontCard(
     isJournalEditing: Boolean,
     journalUiState: PaperJournalUiState,
     renderTier: CraftRenderTier,
-    developProgress: Float = 1f,
-    developTimeSeconds: Float = 0f,
+    developProgressProvider: () -> Float = { 1f },
+    developTimeSecondsProvider: () -> Float = { 0f },
     pullOutProgressProvider: (() -> Float)? = null,
     startScale: Float = PutBackHandoffMath.DEFAULT_FALLBACK_START_SCALE,
     borderPaddingDp: Dp = 10.dp,
@@ -2621,8 +2640,10 @@ private fun PostcardRackFrontCard(
                 .background(Color(0xFF9C8B74).copy(alpha = 0.42f)),
         )
 
-        // 内嵌高清照片（动态平滑过渡暖米纸质边框 10dp -> 3.5dp + 显影期像素针瀑布 Shader）
-        val isDevelopingShaderActive = developProgress < 0.995f
+        // 内嵌高清照片（暖棉纸实体外框内嵌黑曜石暗房显影内腔 + 60/120fps 零重组像素针瀑布 Shader）
+        val isDevelopingShaderActive by remember(developProgressProvider) {
+            derivedStateOf { developProgressProvider() < PhotoDissolveRebuildShader.COMPLETION_ZERO_THRESHOLD }
+        }
         val developRuntimeShader = remember(isDevelopingShaderActive) {
             if (isDevelopingShaderActive) {
                 PhotoDissolveRebuildShader.createRuntimeShaderOrNull()
@@ -2635,7 +2656,7 @@ private fun PostcardRackFrontCard(
                 .fillMaxSize()
                 .padding(effectiveBorderPaddingDp)
                 .clip(RoundedCornerShape(1.dp))
-                .background(if (isDevelopingShaderActive) PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE else Color(0xFFD9CBB4)),
+                .background(if (isDevelopingShaderActive) Color(0xFF010102) else Color(0xFFD9CBB4)),
         ) {
             AsyncImage(
                 model = photoRequest,
@@ -2644,22 +2665,27 @@ private fun PostcardRackFrontCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        if (isDevelopingShaderActive) {
+                        val currentProgress = developProgressProvider().coerceIn(0f, 1f)
+                        if (isDevelopingShaderActive && currentProgress < PhotoDissolveRebuildShader.COMPLETION_ZERO_THRESHOLD) {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val fx = PhotoDissolveRebuildShader.createRenderEffectOrNull(
                                     shader = developRuntimeShader,
                                     width = size.width,
                                     height = size.height,
-                                    timeSeconds = developTimeSeconds,
-                                    progress = developProgress,
-                                    warmPaperMode = true,
+                                    timeSeconds = developTimeSecondsProvider(),
+                                    progress = currentProgress,
+                                    warmPaperMode = false,
                                 )
-                                if (fx != null) {
-                                    renderEffect = fx.asComposeRenderEffect()
-                                }
+                                renderEffect = fx?.asComposeRenderEffect()
+                                alpha = 1f
                             } else {
-                                alpha = (0.15f + 0.85f * developProgress).coerceIn(0f, 1f)
+                                renderEffect = null
+                                val smoothReveal = currentProgress * currentProgress * (3f - 2f * currentProgress)
+                                alpha = smoothReveal.coerceIn(0f, 1f)
                             }
+                        } else {
+                            renderEffect = null
+                            alpha = 1f
                         }
                     },
             )
