@@ -227,10 +227,11 @@ class Round32ViralShareGestureAndEmptyRackContractTest {
                 emptyBlock.contains("Brush.verticalGradient("),
         )
         assertTrue(
-            "空架行动卡片须呈现温润主文案与暖陶土行动副文案，并启用 PlatformTextStyle(includeFontPadding = false) 与克制字距",
-            emptyBlock.contains("text = \"还没有明信片\"") &&
-                emptyBlock.contains("text = \"轻点拍下第一张，或从相册挑选\"") &&
-                emptyBlock.contains("Color(0xFFB65236)") &&
+            "空架行动卡片须呈现 R48 三层日系 NO.00 索引签（等宽眉标 + Yozai 手写主标题 + 暖陶土红微标引导），并启用 PlatformTextStyle(includeFontPadding = false) 与克制字距",
+            emptyBlock.contains("text = \"POST CARD · NO.00\"") &&
+                emptyBlock.contains("text = \"还没有明信片\"") &&
+                emptyBlock.contains("text = \"轻点快门 · 或左滑挑片\"") &&
+                emptyBlock.contains("Color(0xFFC25B3A)") &&
                 emptyBlock.contains("letterSpacing = 0.5.sp") &&
                 emptyBlock.contains("letterSpacing = 0.3.sp") &&
                 emptyBlock.contains("platformStyle = PlatformTextStyle(includeFontPadding = false)") &&
