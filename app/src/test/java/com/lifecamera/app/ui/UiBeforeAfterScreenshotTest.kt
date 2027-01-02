@@ -367,7 +367,7 @@ class UiBeforeAfterScreenshotTest {
         assumeTrue("未指定 -D$CAPTURE_ANGLES_DIR_PROPERTY，跳过多角度旋转实渲", rawAnglesDir.isNotEmpty())
         val anglesOutDir = File(rawAnglesDir).apply { mkdirs() }
         val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
-        val yawAngles = listOf(0, 22, 45, 68, 90)
+        val yawAngles = listOf(0, 22, 35, 45, 68, 90)
         val activeYawState = androidx.compose.runtime.mutableIntStateOf(0)
         composeRule.setContent {
             val yawDeg = activeYawState.intValue
@@ -407,14 +407,15 @@ class UiBeforeAfterScreenshotTest {
     @Test
     fun capture_putback_handoff_frames() {
         val rawPutBackDir = System.getProperty(CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY)?.trim().orEmpty()
-        assumeTrue("未指定 -D$CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY，跳过回架 5 关键帧实渲", rawPutBackDir.isNotEmpty())
+        assumeTrue("未指定 -D$CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY，跳过回架 6 关键帧实渲", rawPutBackDir.isNotEmpty())
         val putBackOutDir = File(rawPutBackDir).apply { mkdirs() }
         val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
         val voicedRecord = sampleMemories.first()
         val keyframes = listOf(
             1.00f to "putback_p100.png",
-            0.50f to "putback_p050.png",
-            0.15f to "putback_p015.png",
+            0.72f to "putback_p072.png",
+            0.42f to "putback_p042.png",
+            0.18f to "putback_p018.png",
             0.05f to "putback_p005.png",
             0.00f to "putback_p000.png",
         )
