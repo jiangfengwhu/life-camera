@@ -53,8 +53,8 @@ class Round40ShareCardGeneAlignmentContractTest {
             storySnippet.contains("typeface = handwritingTypeface") &&
                 storySnippet.contains("#241E19") &&
                 storySnippet.contains("#F4ECE0") &&
-                storySnippet.contains("textSize = 38f") &&
-                storySnippet.contains("letterSpacing = 0.03f"),
+                storySnippet.contains("textSize = 35f") &&
+                storySnippet.contains("letterSpacing = 0.02f"),
         )
 
         val sigIdx = rendererSrc.indexOf("val signaturePaint = TextPaint(")

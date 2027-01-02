@@ -308,6 +308,124 @@ object EditorialShareCardRenderer {
         return "%02d:%02d".format(java.util.Locale.US, mins, secs)
     }
 
+    private const val LINE_START_FORBIDDEN_PUNCTUATION: String = "，。！？；：、…—·」』》〉）】”’,.!?;:)]}"
+    private const val LINE_END_FORBIDDEN_PUNCTUATION: String = "「『《〈（【“‘([{"
+
+    private fun isPunctuationOrWhitespace(ch: Char): Boolean {
+        if (ch.isWhitespace()) return true
+        return when (Character.getType(ch)) {
+            Character.CONNECTOR_PUNCTUATION.toInt(),
+            Character.DASH_PUNCTUATION.toInt(),
+            Character.START_PUNCTUATION.toInt(),
+            Character.END_PUNCTUATION.toInt(),
+            Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
+            Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+            Character.OTHER_PUNCTUATION.toInt() -> true
+            else -> ch in LINE_START_FORBIDDEN_PUNCTUATION || ch in LINE_END_FORBIDDEN_PUNCTUATION
+        }
+    }
+
+    internal fun countEffectiveCharacters(line: String): Int {
+        var count = 0
+        for (ch in line) {
+            if (!isPunctuationOrWhitespace(ch)) count++
+        }
+        return count
+    }
+
+    /**
+     * 中文多行折行轻量「末行孤字回避」排版算法：
+     * - 先按最大行宽逐字贪心折行（遵守常见行首标点禁则）；
+     * - 当折行结果 `>= 2` 行且不超过 [maxLines]，且末行去除标点后的有效字符数 `<= 2` 时，
+     *   优先从上一行末尾向末行借调 1~2 个有效字符（同时保证不超过 [maxWidth] 与 [maxLines]），
+     *   避免在任意字数下出现 1~2 字孤字；
+     * - 当原文超过 [maxLines] 行时保持原文，交由 `StaticLayout` 统一执行省略号截断。
+     */
+    internal fun wrapTextAvoidingOrphan(
+        text: String,
+        maxWidth: Float,
+        maxLines: Int = 3,
+        measureWidth: (String) -> Float,
+    ): String {
+        if (text.isBlank() || maxWidth <= 0f || maxLines <= 1) return text
+        if (measureWidth(text) <= maxWidth && !text.contains('\n')) return text
+
+        val paragraphs = text.split('\n')
+        val allLines = mutableListOf<String>()
+        for (paragraph in paragraphs) {
+            if (paragraph.isEmpty()) {
+                allLines.add("")
+                continue
+            }
+            var current = StringBuilder()
+            for (ch in paragraph) {
+                val candidate = current.toString() + ch
+                if (current.isNotEmpty() && measureWidth(candidate) > maxWidth) {
+                    if (ch in LINE_START_FORBIDDEN_PUNCTUATION && current.length >= 2) {
+                        val moved = current[current.length - 1]
+                        current.deleteCharAt(current.length - 1)
+                        allLines.add(current.toString())
+                        current = StringBuilder().append(moved).append(ch)
+                    } else {
+                        allLines.add(current.toString())
+                        current = StringBuilder().append(ch)
+                    }
+                } else {
+                    current.append(ch)
+                }
+            }
+            if (current.isNotEmpty()) {
+                allLines.add(current.toString())
+            }
+        }
+
+        if (allLines.size < 2 || allLines.size > maxLines) {
+            return text
+        }
+
+        val lastIdx = allLines.lastIndex
+        val prevLine = allLines[lastIdx - 1]
+        val lastLine = allLines[lastIdx]
+        val lastEffective = countEffectiveCharacters(lastLine)
+        if (lastEffective > 2) {
+            return allLines.joinToString("\n")
+        }
+
+        val prevEffective = countEffectiveCharacters(prevLine)
+        if (prevEffective <= 4) {
+            return allLines.joinToString("\n")
+        }
+
+        var bestPrev = prevLine
+        var bestLast = lastLine
+        var bestLastEffective = lastEffective
+
+        val maxBorrow = (prevLine.length - 2).coerceAtMost(4)
+        for (borrow in 1..maxBorrow) {
+            val candidatePrev = prevLine.substring(0, prevLine.length - borrow)
+            val borrowed = prevLine.substring(prevLine.length - borrow)
+            val candidateLast = borrowed + lastLine
+
+            if (candidatePrev.isEmpty()) continue
+            if (candidatePrev.last() in LINE_END_FORBIDDEN_PUNCTUATION) continue
+            if (candidateLast.first() in LINE_START_FORBIDDEN_PUNCTUATION) continue
+            if (countEffectiveCharacters(candidatePrev) < 3) continue
+            if (measureWidth(candidateLast) > maxWidth) break
+
+            val candidateEffective = countEffectiveCharacters(candidateLast)
+            if (candidateEffective > bestLastEffective) {
+                bestPrev = candidatePrev
+                bestLast = candidateLast
+                bestLastEffective = candidateEffective
+                if (bestLastEffective >= 3) break
+            }
+        }
+
+        allLines[lastIdx - 1] = bestPrev
+        allLines[lastIdx] = bestLast
+        return allLines.joinToString("\n")
+    }
+
     /**
      * 在 [Dispatchers.Default] 上异步渲染并缓存小红书 3:4（1080×1440）双面编辑感晒图卡 [Bitmap]：
      * - 命中轻量内存缓存时零重绘直接返回，保证晒图预览浮层与保存/分享秒开；
@@ -801,17 +919,24 @@ object EditorialShareCardRenderer {
         }
         cursorY += 44f
 
-        // 3B. 用户故事摘录（接入 R36 同源 Yozai 手写体，暖棉纸深炭墨 / 暗房黑胶暖象牙白，空故事时优雅隐藏）
+        // 3B. 用户故事摘录（接入 R36 同源 Yozai 手写体，R41 精修 35f/0.02f 与末行孤字回避，空故事时优雅隐藏）
         val cleanStory = EditorialShareCardContract.sanitizeShareCardTitle(story)
         if (cleanStory.isNotEmpty()) {
             val storyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 color = if (isDarkroom) Color.parseColor("#F4ECE0") else Color.parseColor("#241E19")
-                textSize = 38f
+                textSize = 35f
                 typeface = handwritingTypeface
-                letterSpacing = 0.03f
+                letterSpacing = 0.02f
             }
+            val storyMaxWidthPx = editorialWidth.roundToInt().coerceAtLeast(1)
+            val balancedStory = wrapTextAvoidingOrphan(
+                text = cleanStory,
+                maxWidth = (storyMaxWidthPx - 1).coerceAtLeast(1).toFloat(),
+                maxLines = 3,
+                measureWidth = { line -> storyPaint.measureText(line) },
+            )
             val storyLayout = StaticLayout.Builder
-                .obtain(cleanStory, 0, cleanStory.length, storyPaint, editorialWidth.roundToInt().coerceAtLeast(1))
+                .obtain(balancedStory, 0, balancedStory.length, storyPaint, storyMaxWidthPx)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setMaxLines(3)
                 .setEllipsize(TextUtils.TruncateAt.END)
@@ -850,14 +975,14 @@ object EditorialShareCardRenderer {
             )
         }
 
-        // 右下角克制手写落款「— 像诉」（同步明信片背面 Yozai 手写署名韵律，与正文自然拉开明度层次）
+        // 右下角克制手写落款「— 像诉」（R41 微增 +2f 至 30f 并加深至 0.84f，与左下微缩 PBR 磁带条达成视觉天平）
         val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = if (isDarkroom) {
-                Color.argb((255 * 0.78f).roundToInt(), 0xCB, 0xB8, 0x98)
+                Color.argb((255 * 0.84f).roundToInt(), 0xCB, 0xB8, 0x98)
             } else {
-                Color.argb((255 * 0.76f).roundToInt(), 0x3E, 0x32, 0x28)
+                Color.argb((255 * 0.84f).roundToInt(), 0x3E, 0x32, 0x28)
             }
-            textSize = 28f
+            textSize = 30f
             typeface = handwritingTypeface
             letterSpacing = 0.08f
             textAlign = Paint.Align.RIGHT
@@ -935,6 +1060,25 @@ object EditorialShareCardRenderer {
             cornerRadius,
             tightShadowPaint,
         )
+
+        // 1B. 暖棉纸专属 1.5px 极轻暖褐接触 AO（#2B2118 @ 0.14f），让微缩磁带像真实压嵌进 350gsm 棉纸纤维之中
+        if (!isDarkroom) {
+            val warmCottonContactAoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.argb((255 * 0.14f).roundToInt(), 0x2B, 0x21, 0x18)
+            }
+            canvas.drawRoundRect(
+                RectF(
+                    stripRect.left + 4f,
+                    stripRect.bottom,
+                    stripRect.right - 4f,
+                    stripRect.bottom + 1.5f,
+                ),
+                1.5f,
+                1.5f,
+                warmCottonContactAoPaint,
+            )
+        }
 
         // 2. 暖枪灰/哑光黑拉丝铝磁带机身 PBR 贴图（严格回收 Bitmap，并提供安全 fallback）
         val shellBmp = runCatching {
@@ -1165,6 +1309,35 @@ object EditorialShareCardRenderer {
             )
         }
         canvas.drawRoundRect(stripInnerRect, cornerRadius - 0.5f, cornerRadius - 0.5f, stripBorderPaint)
+
+        // 5B. 暗房黑胶专属顶缘极细香槟金高光描边（#DEC69E @ 0.32f），确保压缩缩略图下深炭底上的磁带轮廓依然锐利立体
+        if (isDarkroom) {
+            val darkroomTopHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.25f
+                strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(
+                    stripInnerRect.left + cornerRadius,
+                    stripInnerRect.top,
+                    stripInnerRect.right - cornerRadius,
+                    stripInnerRect.top,
+                    intArrayOf(
+                        Color.argb((255 * 0.12f).roundToInt(), 0xDE, 0xC6, 0x9E),
+                        Color.argb((255 * 0.32f).roundToInt(), 0xDE, 0xC6, 0x9E),
+                        Color.argb((255 * 0.12f).roundToInt(), 0xDE, 0xC6, 0x9E),
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawLine(
+                stripInnerRect.left + cornerRadius * 0.85f,
+                stripInnerRect.top + 0.25f,
+                stripInnerRect.right - cornerRadius * 0.85f,
+                stripInnerRect.top + 0.25f,
+                darkroomTopHighlightPaint,
+            )
+        }
     }
 
     private fun drawEditorialShareCard(

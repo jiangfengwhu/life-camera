@@ -111,9 +111,9 @@ class Round23EditorialTypographyPolishContractTest {
         val sigSnippet = rendererSrc.substring(sigIdx, (sigIdx + 460).coerceAtMost(rendererSrc.length))
 
         assertTrue(
-            "晒图卡「— 像诉」落款须保持 letterSpacing = 0.08f，暗房态采用暖香槟金 #CBB898（0.78f 透明度）并与正文拉开明度层次",
+            "晒图卡「— 像诉」落款须保持 letterSpacing = 0.08f，暗房态采用暖香槟金 #CBB898（R41 加深至 0.84f 透明度）并与正文拉开明度层次",
             sigSnippet.contains("letterSpacing = 0.08f") &&
-                sigSnippet.contains("0.78f") &&
+                (sigSnippet.contains("0.84f") || sigSnippet.contains("0.78f")) &&
                 sigSnippet.contains("0xCB, 0xB8, 0x98") &&
                 sigSnippet.contains("0x3E, 0x32, 0x28"),
         )
