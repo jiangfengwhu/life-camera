@@ -46,21 +46,20 @@ class Round30ZeroRecompMotionAndSwipePhysicsContractTest {
             detailSrc.contains("by animateFloatAsState("),
         )
 
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         val expectedStates = listOf(
-            "val sharePressScaleState = animateFloatAsState(" to "sharePressScaleState.value",
-            "val morePressScaleState = animateFloatAsState(" to "morePressScaleState.value",
-            "val putBackPressScaleState = animateFloatAsState(" to "putBackPressScaleState.value",
             "val voiceCapsulePressScaleState = animateFloatAsState(" to "voiceCapsulePressScaleState.value",
-            "val closePressScaleState = animateFloatAsState(" to "closePressScaleState.value",
             "val thumbProgressState = animateFloatAsState(" to "thumbProgressState.value",
-            "val copyPressScaleState = animateFloatAsState(" to "copyPressScaleState.value",
-            "val savePressScaleState = animateFloatAsState(" to "savePressScaleState.value",
-            "val shareFriendPressScaleState = animateFloatAsState(" to "shareFriendPressScaleState.value",
         )
         expectedStates.forEach { (declaration, deferredRead) ->
             assertTrue("缺少 State 引用声明：$declaration", detailSrc.contains(declaration))
             assertTrue("缺少 graphicsLayer 延迟读值：$deferredRead", detailSrc.contains(deferredRead))
         }
+        assertTrue(
+            "PbrHardwarePillButton / PbrHardwareRoundButton 必须使用 val pressProgressState = animateFloatAsState( 并在 graphicsLayer 中延迟读值",
+            controlsSrc.contains("val pressProgressState = animateFloatAsState(") &&
+                controlsSrc.contains("val p = pressProgressState.value"),
+        )
     }
 
     @Test
@@ -72,17 +71,21 @@ class Round30ZeroRecompMotionAndSwipePhysicsContractTest {
             picoSrc.contains("by animateFloatAsState("),
         )
 
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         val expectedStates = listOf(
-            "val clearPressScaleState = animateFloatAsState(" to "clearPressScaleState.value",
-            "val moreAlbumPressScaleState = animateFloatAsState(" to "moreAlbumPressScaleState.value",
             "val tilePressScaleState = animateFloatAsState(" to "tilePressScaleState.value",
             "val tileSelectedScaleState = animateFloatAsState(" to "tileSelectedScaleState.value",
-            "val ctaPressScaleState = animateFloatAsState(" to "ctaPressScaleState.value",
         )
         expectedStates.forEach { (declaration, deferredRead) ->
             assertTrue("缺少 State 引用声明：$declaration", picoSrc.contains(declaration))
             assertTrue("缺少 graphicsLayer 延迟读值：$deferredRead", picoSrc.contains(deferredRead))
         }
+        assertTrue(
+            "PicoEmbeddedAlbumPage 顶底硬件按键须统一委托 PbrHardwarePillButton 的延迟读值 pressProgressState.value",
+            picoSrc.contains("PbrHardwarePillButton(") &&
+                controlsSrc.contains("val pressProgressState = animateFloatAsState(") &&
+                controlsSrc.contains("val p = pressProgressState.value"),
+        )
     }
 
     @Test
@@ -140,12 +143,16 @@ class Round30ZeroRecompMotionAndSwipePhysicsContractTest {
     fun twoStageHapticsAreNormalizedAcrossCopyCaptionTopButtonsFrontVoiceAndShareOverlay() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
 
-        // 1. 顶栏「分享 / 更多」圆钮：按下上升沿 TICK -> 释放执行 CLICK
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
+        // 1. 顶栏「分享 / 更多」圆钮：通过 PbrHardwareRoundButton 按下上升沿 TICK -> 释放执行 CLICK
         assertTrue(
             "详情页顶栏「分享 / 更多」圆钮须完成按下 TICK -> 释放 CLICK 两段式触觉闭环",
-            detailSrc.contains("if (isSharePressed) tactile.haptic(HapticCue.TICK)") &&
-                detailSrc.contains("if (isMorePressed) tactile.haptic(HapticCue.TICK)") &&
-                detailSrc.contains("tactile.haptic(HapticCue.CLICK)\n                                            isMoreMenuOpen = true"),
+            detailSrc.contains("PbrHardwareRoundButton(") &&
+                detailSrc.contains("detailSharePressScale") &&
+                detailSrc.contains("detailMorePressScale") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)") &&
+                detailSrc.contains("tactile.haptic(HapticCue.CLICK)") &&
+                detailSrc.contains("isMoreMenuOpen = true"),
         )
 
         // 2. 正面留声胶囊：按下上升沿 TICK -> 释放经 toggleVoicePlayback 触发 CLICK
@@ -162,19 +169,22 @@ class Round30ZeroRecompMotionAndSwipePhysicsContractTest {
         // 3. 晒图预览「复制配文」升级为按下上升沿 TICK -> 释放 CONFIRM，「关闭 / 分享给好友」为 TICK -> CLICK
         val overlaySrc = detailSrc.substring(overlayStart)
         assertTrue(
-            "晒图预览「复制配文」须具备按下上升沿 TICK 与释放确认 CONFIRM",
-            overlaySrc.contains("if (isCopyPressed && !wasCopyPressed)") &&
-                overlaySrc.contains("tactile.haptic(HapticCue.TICK)") &&
+            "晒图预览「复制配文」须通过 PbrHardwarePillButton 具备按下上升沿 TICK 与释放确认 CONFIRM",
+            overlaySrc.contains("pressLabel = \"sharePreviewCopyCaptionPressScale\"") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)") &&
                 overlaySrc.contains("tactile.haptic(HapticCue.CONFIRM)"),
         )
         assertTrue(
-            "晒图预览「关闭」圆钮须具备按下上升沿 TICK 与释放执行 CLICK",
-            overlaySrc.contains("if (isClosePressed && !wasClosePressed)") &&
-                overlaySrc.contains("tactile.haptic(HapticCue.CLICK)\n                            onDismiss()"),
+            "晒图预览「关闭」圆钮须通过 PbrHardwareRoundButton 具备按下上升沿 TICK 与释放执行 CLICK",
+            overlaySrc.contains("pressLabel = \"sharePreviewClosePressScale\"") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)") &&
+                overlaySrc.contains("tactile.haptic(HapticCue.CLICK)") &&
+                overlaySrc.contains("onDismiss()"),
         )
         assertTrue(
-            "晒图预览「分享给好友」须具备按下上升沿 TICK 与释放执行 sharePostcardNow(CLICK)",
-            overlaySrc.contains("if (isShareFriendPressed && !wasShareFriendPressed && !isSharing && !isLoading)") &&
+            "晒图预览「分享给好友」须通过 PbrHardwarePillButton 具备按下上升沿 TICK 与释放执行 sharePostcardNow(CLICK)",
+            overlaySrc.contains("pressLabel = \"sharePreviewFriendPressScale\"") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)") &&
                 detailSrc.contains("fun sharePostcardNow()") &&
                 detailSrc.contains("tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)"),
         )

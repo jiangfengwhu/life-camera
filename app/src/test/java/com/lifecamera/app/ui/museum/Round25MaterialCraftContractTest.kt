@@ -102,11 +102,10 @@ class Round25MaterialCraftContractTest {
     fun putBackCapsuleHasDarkCharcoalMicroBevelBorder() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue(
-            "详情页底部「放回架上」深炭墨胶囊须叠加 0.65.dp 顶亮底暗微倒角（#FFFFFF@0.18f -> #000000@0.32f, CircleShape）",
-            detailSrc.contains("0.65.dp") &&
-                detailSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.18f)") &&
-                detailSrc.contains("Color(0xFF000000).copy(alpha = 0.32f)") &&
-                detailSrc.contains("CircleShape"),
+            "详情页底部「放回架上」深炭墨胶囊须升级为 R37 PBR 黑曜石硬件长键（PbrHardwarePillStyle.OBSIDIAN）",
+            detailSrc.contains("PbrHardwarePillButton(") &&
+                detailSrc.contains("PbrHardwarePillStyle.OBSIDIAN") &&
+                detailSrc.contains("放回架上"),
         )
     }
 

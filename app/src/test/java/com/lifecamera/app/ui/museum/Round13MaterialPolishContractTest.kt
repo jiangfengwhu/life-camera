@@ -80,12 +80,10 @@ class Round13MaterialPolishContractTest {
                 detailSrc.contains("Color(0xFF7D6952).copy(alpha = 0.48f)"),
         )
         assertTrue(
-            "ShareCardPreviewOverlay 双 CTA 胶囊须叠加 0.65.dp 工业微倒角高光",
-            detailSrc.contains("0.65.dp") &&
-                detailSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.88f)") &&
-                detailSrc.contains("Color(0xFFCBBBA4).copy(alpha = 0.55f)") &&
-                detailSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.20f)") &&
-                detailSrc.contains("Color(0xFF000000).copy(alpha = 0.35f)"),
+            "ShareCardPreviewOverlay 双 CTA 胶囊须升级为 R37 拟物 PBR 实体硬件键（IVORY / BRASS）",
+            detailSrc.contains("PbrHardwarePillStyle.IVORY") &&
+                detailSrc.contains("PbrHardwarePillStyle.BRASS") &&
+                detailSrc.contains("PbrHardwarePillButton("),
         )
     }
 

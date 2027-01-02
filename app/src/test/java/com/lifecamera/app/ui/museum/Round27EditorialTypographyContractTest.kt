@@ -84,19 +84,19 @@ class Round27EditorialTypographyContractTest {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
 
         val clearIdx = picoSrc.indexOf("contentDescription = \"清空已选照片\"")
-        val moreIdx = picoSrc.indexOf("label = \"albumMoreCapsulePressScale\"")
+        val moreIdx = picoSrc.indexOf("if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) \"管理照片\" else \"更多相册\"")
         val dividerIdx = picoSrc.indexOf("// 温润分隔细线", startIndex = moreIdx.coerceAtLeast(0))
-        assertTrue("应存在左侧「清空」胶囊定义", clearIdx > 0)
-        assertTrue("应存在右侧「更多相册」胶囊定义", moreIdx > clearIdx && dividerIdx > moreIdx)
+        assertTrue("应存在左侧「清空」PBR 硬件微键定义", clearIdx > 0)
+        assertTrue("应存在右侧「更多相册」PBR 硬件微键定义", moreIdx > clearIdx && dividerIdx > moreIdx)
 
         val clearSnippet = picoSrc.substring(clearIdx, moreIdx)
         val moreSnippet = picoSrc.substring(moreIdx, dividerIdx)
 
-        listOf("左侧「清空」胶囊" to clearSnippet, "右侧「更多相册」胶囊" to moreSnippet).forEach { (name, snippet) ->
+        listOf("左侧「清空」微键" to clearSnippet, "右侧「更多相册」微键" to moreSnippet).forEach { (name, snippet) ->
             assertTrue(
-                "$name 须严格锁定 .height(26.dp)、.padding(horizontal = 10.dp)、fontSize = 11.5.sp 并关闭 includeFontPadding",
-                snippet.contains(".height(26.dp)") &&
-                    snippet.contains(".padding(horizontal = 10.dp)") &&
+                "$name 须严格镜像锁定 height = 30.dp、PaddingValues(horizontal = 12.dp)、fontSize = 11.5.sp 并关闭 includeFontPadding",
+                snippet.contains("height = 30.dp") &&
+                    snippet.contains("PaddingValues(horizontal = 12.dp)") &&
                     snippet.contains("fontSize = 11.5.sp") &&
                     snippet.contains("PlatformTextStyle(includeFontPadding = false)"),
             )

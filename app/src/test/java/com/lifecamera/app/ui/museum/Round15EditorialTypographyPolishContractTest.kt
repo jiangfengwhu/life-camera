@@ -74,9 +74,9 @@ class Round15EditorialTypographyPolishContractTest {
             detailSrc.contains("Color(0xFF1E1712).copy(alpha = 0.78f)") ||
                 detailSrc.contains("Color(0xFF1A1410).copy(alpha = 0.86f)"),
         )
-        val pill46Count = Regex("\\.height\\(46\\.dp\\)").findAll(detailSrc).count()
+        val pill46Count = Regex("(?:\\.height\\((?:46|48)\\.dp\\)|height\\s*=\\s*(?:46|48)\\.dp)").findAll(detailSrc).count()
         assertTrue(
-            "ShareCardPreviewOverlay 底部双胶囊高度须统一为 46.dp（实际命中 $pill46Count 处）",
+            "ShareCardPreviewOverlay 底部双胶囊高度须统一为 46/48.dp（实际命中 $pill46Count 处）",
             pill46Count >= 2 && detailSrc.contains("Arrangement.spacedBy(12.dp)"),
         )
 

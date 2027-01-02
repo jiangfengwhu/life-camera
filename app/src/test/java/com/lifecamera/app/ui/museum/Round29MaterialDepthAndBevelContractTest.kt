@@ -85,12 +85,9 @@ class Round29MaterialDepthAndBevelContractTest {
         val headerSrc = gallerySrc.substring(headerStart, headerEnd)
 
         assertTrue(
-            "PostcardRackEditorialHeader 左上角状态胶囊须叠加 0.5.dp 顶亮底暗微倒角（#FFFFFF@0.42f -> #6E5A44@0.16f）",
-            headerSrc.contains("width = 0.5.dp") &&
-                headerSrc.contains("Brush.verticalGradient") &&
-                headerSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.42f)") &&
-                headerSrc.contains("Color(0xFF6E5A44).copy(alpha = 0.16f)") &&
-                headerSrc.contains("shape = capsuleShape"),
+            "PostcardRackEditorialHeader 左上角状态胶囊须升级为 R37 金属拉丝铭牌 pbr_badge_brushed_plaque",
+            headerSrc.contains("R.drawable.pbr_badge_brushed_plaque") &&
+                headerSrc.contains("ContentScale.FillBounds"),
         )
 
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
@@ -108,12 +105,9 @@ class Round29MaterialDepthAndBevelContractTest {
         val overlaySrc = detailSrc.substring(overlayStart)
 
         assertTrue(
-            "ShareCardPreviewOverlay 复制配文微胶囊须叠加 0.6.dp 顶亮底暗微倒角（#FFFFFF@0.22f -> #000000@0.36f, CircleShape）",
-            overlaySrc.contains("width = 0.6.dp") &&
-                overlaySrc.contains("Brush.verticalGradient") &&
-                overlaySrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.22f)") &&
-                overlaySrc.contains("Color(0xFF000000).copy(alpha = 0.36f)") &&
-                overlaySrc.contains("shape = CircleShape"),
+            "ShareCardPreviewOverlay 复制配文微胶囊须升级为 R37 PBR 黑曜石硬件微键",
+            overlaySrc.contains("pressLabel = \"sharePreviewCopyCaptionPressScale\"") &&
+                overlaySrc.contains("PbrHardwarePillStyle.OBSIDIAN"),
         )
     }
 

@@ -108,15 +108,15 @@ class Round18MotionAndZeroRecompositionContractTest {
     fun picoAlbumClearCapsuleHasUnifiedPressSpringAndRisingEdgeHaptics() {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
 
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         assertTrue(
-            "Pico 相册「清空」微胶囊须补全 MutableInteractionSource + collectIsPressedAsState() + 0.94f 弹簧 + 上升沿 HapticCue.TICK",
-            picoSrc.contains("val clearInteractionSource = remember { MutableInteractionSource() }") &&
-                picoSrc.contains("val isClearPressed by clearInteractionSource.collectIsPressedAsState()") &&
-                picoSrc.contains("if (isClearPressed && !wasClearPressed)") &&
-                picoSrc.contains("if (isClearPressed) 0.94f else 1f") &&
-                picoSrc.contains("dampingRatio = 0.70f, stiffness = 560f") &&
-                picoSrc.contains("scaleX = clearPressScale") &&
-                picoSrc.contains("scaleY = clearPressScale"),
+            "Pico 相册「清空」微键须通过 PbrHardwarePillButton 补全 MutableInteractionSource + collectIsPressedAsState() + 物理按压下沉 + 上升沿 HapticCue.TICK",
+            picoSrc.contains("pressLabel = \"albumClearCapsulePressScale\"") &&
+                picoSrc.contains("tactile = tactile") &&
+                controlsSrc.contains("val interactionSource = remember { MutableInteractionSource() }") &&
+                controlsSrc.contains("val isPressed by interactionSource.collectIsPressedAsState()") &&
+                controlsSrc.contains("if (isPressed && !wasPressed && enabled)") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
     }
 

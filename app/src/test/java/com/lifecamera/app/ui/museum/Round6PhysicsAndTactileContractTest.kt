@@ -56,13 +56,14 @@ class Round6PhysicsAndTactileContractTest {
                 (detailSrc.contains("rotationZ = reelAngleDeg") ||
                     detailSrc.contains("rotationZ = computeFrontMiniVinylRotationDeg(reelAngleDeg)")),
         )
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         assertTrue(
-            "详情页顶栏分享与更多圆钮必须接入 0.92f 按压弹簧与按下 HapticCue.TICK",
-            detailSrc.contains("detailSharePressScale") &&
+            "详情页顶栏分享与更多圆钮必须接入 PbrHardwareRoundButton 物理按压弹簧与按下 HapticCue.TICK",
+            detailSrc.contains("PbrHardwareRoundButton(") &&
+                detailSrc.contains("detailSharePressScale") &&
                 detailSrc.contains("detailMorePressScale") &&
-                detailSrc.contains("dampingRatio = 0.70f, stiffness = 560f") &&
-                detailSrc.contains("if (isSharePressed) tactile.haptic(HapticCue.TICK)") &&
-                detailSrc.contains("if (isMorePressed) tactile.haptic(HapticCue.TICK)"),
+                controlsSrc.contains("dampingRatio = 0.70f, stiffness = 560f") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
 
         val backSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")

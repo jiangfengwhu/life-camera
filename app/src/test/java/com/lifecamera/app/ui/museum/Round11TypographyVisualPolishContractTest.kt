@@ -34,14 +34,14 @@ class Round11TypographyVisualPolishContractTest {
             gallerySrc.contains("PlatformTextStyle(includeFontPadding = false)"),
         )
         assertTrue(
-            "PostcardRackEditorialHeader 翻面图标须收敛为 alpha = 0.72f、11.dp 并微调纵向偏移",
-            gallerySrc.contains("Color(0xFF241C16).copy(alpha = 0.72f)") &&
+            "PostcardRackEditorialHeader 翻面图标须收敛为 11.dp 并配合 R37 金属拉丝铭牌",
+            gallerySrc.contains("R.drawable.pbr_badge_brushed_plaque") &&
                 gallerySrc.contains("Modifier.size(11.dp)"),
         )
         assertTrue(
-            "PostcardRackEditorialHeader 胶囊左右内边距须收紧为 start = 11.dp、含图标时 end = 9.dp",
-            gallerySrc.contains("start = 11.dp") &&
-                gallerySrc.contains("end = if (statusCapsuleTrailingIcon != null) 9.dp else 11.dp"),
+            "PostcardRackEditorialHeader 金属铭牌左右内边距须避让微铆钉与外阴影（start = 15.dp、含图标时 end = 13.dp）",
+            gallerySrc.contains("start = 15.dp") &&
+                gallerySrc.contains("end = if (statusCapsuleTrailingIcon != null) 13.dp else 15.dp"),
         )
     }
 
@@ -73,9 +73,9 @@ class Round11TypographyVisualPolishContractTest {
                 picoSrc.contains("FontWeight.Medium"),
         )
         assertTrue(
-            "DENIED 未授权空态下底部禁用胶囊须通过 graphicsLayer 柔化至 alpha = 0.42f",
+            "DENIED 未授权空态下底部禁用胶囊须通过 PbrHardwarePillButton enabled = canImport 柔化",
             picoSrc.contains("val isDeniedEmpty = accessState == DarkroomMediaAccessState.DENIED") &&
-                picoSrc.contains("alpha = if (isDeniedEmpty && !canImport) 0.42f else 1f"),
+                picoSrc.contains("enabled = canImport"),
         )
     }
 

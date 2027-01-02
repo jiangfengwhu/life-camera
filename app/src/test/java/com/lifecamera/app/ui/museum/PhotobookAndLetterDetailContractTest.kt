@@ -182,7 +182,7 @@ class PhotobookAndLetterDetailContractTest {
         val gallerySrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
         assertTrue("首页编辑抬头眉标应统一为 PHOTO MEMORIES · XIANGSU", gallerySrc.contains("PHOTO MEMORIES · XIANGSU"))
         assertTrue("首页主标题应统一使用 LifeFonts.DisplaySerif 与 35.sp 行高", gallerySrc.contains("lineHeight = 35.sp") && gallerySrc.contains("fontFamily = LifeFonts.DisplaySerif"))
-        assertTrue("首页状态胶囊应微收至 height(27.dp)", gallerySrc.contains(".height(27.dp)"))
+        assertTrue("首页状态胶囊应升级为 R37 PBR 金属铭牌（pbr_badge_brushed_plaque / height(31.dp)）", gallerySrc.contains("R.drawable.pbr_badge_brushed_plaque") && gallerySrc.contains(".height(31.dp)"))
 
         val detailSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
         assertTrue("详情页应记录会话首次翻面状态 hasFlippedOnce 以回归蓝本 k09 留白", detailSrc.contains("hasFlippedOnce") && detailSrc.contains("!isShowingBackFace && !hasFlippedOnce"))

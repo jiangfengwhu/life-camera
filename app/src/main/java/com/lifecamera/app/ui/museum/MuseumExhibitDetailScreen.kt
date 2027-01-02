@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -1596,108 +1597,44 @@ fun MuseumExhibitDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp + 0.92f 零重组按压弹簧 + 两段式触觉）
-                        val shareInteractionSource = remember { MutableInteractionSource() }
-                        val isSharePressed by shareInteractionSource.collectIsPressedAsState()
-                        val sharePressScaleState = animateFloatAsState(
-                            targetValue = if (isSharePressed) 0.92f else 1f,
-                            animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                            label = "detailSharePressScale",
-                        )
-                        LaunchedEffect(isSharePressed) {
-                            if (isSharePressed) tactile.haptic(HapticCue.TICK)
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    val sharePressScale = sharePressScaleState.value
-                                    scaleX = sharePressScale
-                                    scaleY = sharePressScale
-                                }
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
-                                .border(
-                                    width = 0.6.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.65f),
-                                            Color(0xFF7A6752).copy(alpha = 0.25f),
-                                        ),
-                                    ),
-                                    shape = CircleShape,
-                                )
-                                .semantics { contentDescription = "分享明信片" }
-                                .clickable(
-                                    interactionSource = shareInteractionSource,
-                                    indication = null,
-                                    enabled = !isSharePreviewOpen,
-                                    role = Role.Button,
-                                    onClick = {
-                                        autoPutBackCancelled = true
-                                        openShareCardPreview()
-                                    },
-                                ),
+                        // 一键分享明信片实体圆键（车削拉丝金属键帽 + 精密圆凹槽，按下 graphicsLayer 下沉 +1.8.dp + 0.985f）
+                        PbrHardwareRoundButton(
+                            onClick = {
+                                autoPutBackCancelled = true
+                                openShareCardPreview()
+                            },
+                            contentDescription = "分享明信片",
+                            size = 38.dp,
+                            enabled = !isSharePreviewOpen,
+                            tactile = tactile,
+                            pressLabel = "detailSharePressScale",
                         ) {
                             Icon(
                                 imageVector = MuseumVectorIcons.Share,
                                 contentDescription = null,
                                 tint = Color(0xFF241C16),
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
 
                         Box {
-                            val moreInteractionSource = remember { MutableInteractionSource() }
-                            val isMorePressed by moreInteractionSource.collectIsPressedAsState()
-                            val morePressScaleState = animateFloatAsState(
-                                targetValue = if (isMorePressed) 0.92f else 1f,
-                                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                                label = "detailMorePressScale",
-                            )
-                            LaunchedEffect(isMorePressed) {
-                                if (isMorePressed) tactile.haptic(HapticCue.TICK)
-                            }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .graphicsLayer {
-                                        val morePressScale = morePressScaleState.value
-                                        scaleX = morePressScale
-                                        scaleY = morePressScale
-                                    }
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
-                                    .border(
-                                        width = 0.6.dp,
-                                        brush = Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.65f),
-                                                Color(0xFF7A6752).copy(alpha = 0.25f),
-                                            ),
-                                        ),
-                                        shape = CircleShape,
-                                    )
-                                    .semantics { contentDescription = "更多明信片操作" }
-                                    .clickable(
-                                        interactionSource = moreInteractionSource,
-                                        indication = null,
-                                        enabled = !isSharePreviewOpen,
-                                        role = Role.Button,
-                                        onClick = {
-                                            autoPutBackCancelled = true
-                                            tactile.haptic(HapticCue.CLICK)
-                                            isMoreMenuOpen = true
-                                        },
-                                    ),
+                            PbrHardwareRoundButton(
+                                onClick = {
+                                    autoPutBackCancelled = true
+                                    tactile.haptic(HapticCue.CLICK)
+                                    isMoreMenuOpen = true
+                                },
+                                contentDescription = "更多明信片操作",
+                                size = 38.dp,
+                                enabled = !isSharePreviewOpen,
+                                tactile = tactile,
+                                pressLabel = "detailMorePressScale",
                             ) {
                                 Icon(
                                     imageVector = MuseumVectorIcons.MoreCircle,
                                     contentDescription = null,
                                     tint = Color(0xFF241C16),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
 
@@ -2397,57 +2334,27 @@ fun MuseumExhibitDetailScreen(
                     )
                 }
 
-                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、按压缩放 0.95f，延迟至 graphicsLayer 读值零重组)
-                val putBackInteractionSource = remember { MutableInteractionSource() }
-                val isPutBackPressed by putBackInteractionSource.collectIsPressedAsState()
-                val putBackPressScaleState = animateFloatAsState(
-                    targetValue = if (isPutBackPressed) 0.95f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-                    label = "putBackCapsulePressScale",
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .graphicsLayer {
-                            val putBackPressScale = putBackPressScaleState.value
-                            scaleX = putBackPressScale
-                            scaleY = putBackPressScale
-                        }
-                        .height(42.dp)
-                        .shadow(
-                            elevation = 10.dp,
-                            shape = pillShape,
-                            ambientColor = Color.Black.copy(alpha = 0.25f),
-                            spotColor = Color.Black.copy(alpha = 0.35f),
-                        )
-                        .clip(pillShape)
-                        .background(Color(0xFF1E1B18))
-                        .border(
-                            0.65.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFFFFFFFF).copy(alpha = 0.18f),
-                                    Color(0xFF000000).copy(alpha = 0.32f),
-                                ),
-                            ),
-                            CircleShape,
-                        )
-                        .semantics { contentDescription = "放回明信片架" }
-                        .clickable(
-                            interactionSource = putBackInteractionSource,
-                            indication = null,
-                            enabled = !isSharePreviewOpen,
-                            role = Role.Button,
-                            onClick = { triggerPutBackToRack() },
-                        )
-                        .padding(horizontal = 28.dp),
+                // 唯一居中「放回架上」4 层极致拟物黑曜石阳极氧化拉丝铝实体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_obsidian_cap）
+                PbrHardwarePillButton(
+                    onClick = { triggerPutBackToRack() },
+                    contentDescription = "放回明信片架",
+                    style = PbrHardwarePillStyle.OBSIDIAN,
+                    height = 46.dp,
+                    minWidth = 152.dp,
+                    enabled = !isSharePreviewOpen,
+                    tactile = tactile,
+                    contentPadding = PaddingValues(horizontal = 32.dp),
+                    pressLabel = "putBackCapsulePressScale",
                 ) {
                     Text(
                         text = "放回架上",
-                        color = Color.White,
+                        color = Color(0xFFFBF7F0),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.6.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                 }
             }
@@ -2942,60 +2849,25 @@ private fun ShareCardPreviewOverlay(
                     alpha = progressProvider().coerceIn(0f, 1f)
                 },
         ) {
-            // 右上角轻暖磨砂关闭圆钮（两段式触觉：isPressed 上升沿 HapticCue.TICK -> 释放执行 HapticCue.CLICK）
-            val closeInteractionSource = remember { MutableInteractionSource() }
-            val isClosePressed by closeInteractionSource.collectIsPressedAsState()
-            var wasClosePressed by remember { mutableStateOf(false) }
-            LaunchedEffect(isClosePressed) {
-                if (isClosePressed && !wasClosePressed) {
-                    tactile.haptic(HapticCue.TICK)
-                }
-                wasClosePressed = isClosePressed
-            }
-            val closePressScaleState = animateFloatAsState(
-                targetValue = if (isClosePressed) 0.92f else 1f,
-                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                label = "sharePreviewClosePressScale",
-            )
-            Box(
-                contentAlignment = Alignment.Center,
+            // 右上角车削拉丝金属关闭实体圆键（pbr_btn_edit_well + pbr_btn_round_metal_cap）
+            PbrHardwareRoundButton(
+                onClick = {
+                    tactile.haptic(HapticCue.CLICK)
+                    onDismiss()
+                },
+                contentDescription = "关闭晒图预览",
+                size = 38.dp,
+                tactile = tactile,
+                pressLabel = "sharePreviewClosePressScale",
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = statusBarTopDp + 28.dp, end = 22.dp)
-                    .graphicsLayer {
-                        val closePressScale = closePressScaleState.value
-                        scaleX = closePressScale
-                        scaleY = closePressScale
-                    }
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF2B221B).copy(alpha = 0.76f))
-                    .border(
-                        width = 0.6.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.06f),
-                            ),
-                        ),
-                        shape = CircleShape,
-                    )
-                    .semantics { contentDescription = "关闭晒图预览" }
-                    .clickable(
-                        interactionSource = closeInteractionSource,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = {
-                            tactile.haptic(HapticCue.CLICK)
-                            onDismiss()
-                        },
-                    ),
+                    .padding(top = statusBarTopDp + 26.dp, end = 20.dp),
             ) {
                 Icon(
                     imageVector = MuseumVectorIcons.Close,
                     contentDescription = null,
-                    tint = Color(0xFFFBF7F0),
-                    modifier = Modifier.size(16.dp),
+                    tint = Color(0xFF241C16),
+                    modifier = Modifier.size(15.dp),
                 )
             }
 
@@ -3222,31 +3094,65 @@ private fun ShareCardPreviewOverlay(
                                 ),
                         ) {
                             val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
-                            if (safeBitmap != null) {
-                                val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                            if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                // 07 屏暗房黑胶真实暗房磨砂相纸 PBR 基底（放大 1.08f 越过 4px 零 alpha 保护边）
                                 Image(
-                                    bitmap = imageBitmap,
-                                    contentDescription = "3:4 双面明信片晒图成片预览",
-                                    contentScale = ContentScale.Fit,
+                                    painter = painterResource(id = R.drawable.pbr_darkroom_matte_grain),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.08f
+                                            scaleY = 1.08f
+                                        },
+                                )
+                            }
+                            if (safeBitmap != null) {
+                                // 物理纸芯切边底层 PBR（pbr_postcard_edge_core 置于卡面之下，外沿露 1dp 纸芯厚度而不遮挡照片与文字）
+                                Image(
+                                    painter = painterResource(id = R.drawable.pbr_postcard_edge_core),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.FillBounds,
+                                    alpha = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 0.72f else 0.92f,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                                // 0 KB 增量轻叠实拍相纸微粒肌理：暗房黑胶 alpha = 0.08f 呈现哑光暗房微粒，暖棉纸 alpha = 0.22f 保留棉纸触感
-                                if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(1.dp)
+                                        .clip(RoundedCornerShape(7.dp)),
+                                ) {
                                     Image(
-                                        painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        alpha = 0.08f,
+                                        bitmap = imageBitmap,
+                                        contentDescription = "3:4 双面明信片晒图成片预览",
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize(),
                                     )
-                                } else {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        alpha = 0.22f,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    // 轻叠实拍相纸微粒肌理：暗房黑胶采用专属 pbr_darkroom_matte_grain（轻叠 0.08f 不雾化照片），暖棉纸保留棉纸触感
+                                    if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.pbr_darkroom_matte_grain),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            alpha = 0.08f,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    scaleX = 1.08f
+                                                    scaleY = 1.08f
+                                                },
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            alpha = 0.22f,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             } else {
                                 Text(
@@ -3266,11 +3172,10 @@ private fun ShareCardPreviewOverlay(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // 极简双风格切换微胶囊（单一底层白色弹簧滑块 + 外框 0.6.dp 内凹槽微边 + 滑块 0.6.dp 顶亮微倒角 + HapticCue.TICK）
-                val styleTrackShape = RoundedCornerShape(999.dp)
-                val styleTabWidthDp = 78.dp
-                val styleTabHeightDp = 26.dp
-                val styleTabGapDp = 3.dp
+                // 精密内陷金属滑槽 + 滚花拉丝金属实体拨钮滑块（pbr_toggle_track_recessed + pbr_toggle_thumb_knurled）
+                val styleTabWidthDp = 82.dp
+                val styleTabHeightDp = 30.dp
+                val styleTabGapDp = 2.dp
                 val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
                 val thumbProgressState = animateFloatAsState(
                     targetValue = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 1f else 0f,
@@ -3282,160 +3187,119 @@ private fun ShareCardPreviewOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
+                        contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
-                            .clip(styleTrackShape)
-                            .background(Color(0xFF2B221B).copy(alpha = 0.78f))
-                            .border(
-                                width = 0.6.dp,
-                                brush = Brush.verticalGradient(
-                                    listOf(
-                                        Color.Black.copy(alpha = 0.45f),
-                                        Color.White.copy(alpha = 0.14f),
-                                    ),
-                                ),
-                                shape = styleTrackShape,
-                            )
+                            .height(38.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {},
-                            )
-                            .padding(3.dp),
+                            ),
                     ) {
-                        // 单一底层白色滑块：经 graphicsLayer { translationX } 延迟读值平滑滑动（零重组），保留 0.6.dp 顶亮微倒角
-                        Box(
-                            modifier = Modifier
-                                .width(styleTabWidthDp)
-                                .height(styleTabHeightDp)
-                                .graphicsLayer {
-                                    val thumbProgress = thumbProgressState.value
-                                    translationX = thumbProgress * tabStepPx
-                                }
-                                .clip(styleTrackShape)
-                                .background(Color(0xFFF6EFE4))
-                                .border(
-                                    width = 0.6.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.85f),
-                                            Color(0xFFCBBBA4).copy(alpha = 0.45f),
-                                        ),
-                                    ),
-                                    shape = styleTrackShape,
-                                ),
+                        // 内陷金属滑槽底座 PBR
+                        Image(
+                            painter = painterResource(id = R.drawable.pbr_toggle_track_recessed),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.matchParentSize(),
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(styleTabGapDp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                         ) {
-                            ShareCardStyle.entries.forEach { style ->
-                                val isSelected = selectedStyle == style
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .width(styleTabWidthDp)
-                                        .height(styleTabHeightDp)
-                                        .clip(styleTrackShape)
-                                        .semantics {
-                                            contentDescription = "切换晒图风格：${style.displayLabel}"
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.Button,
-                                            onClick = { onSelectStyle(style) },
-                                        ),
-                                ) {
-                                    Text(
-                                        text = style.displayLabel,
-                                        color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        letterSpacing = 0.3.sp,
-                                        style = TextStyle(
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                    )
+                            // 滚花拉丝金属实体拨钮滑块 PBR：经 graphicsLayer { translationX } 零重组横移
+                            Image(
+                                painter = painterResource(id = R.drawable.pbr_toggle_thumb_knurled),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .width(styleTabWidthDp)
+                                    .height(styleTabHeightDp)
+                                    .graphicsLayer {
+                                        val thumbProgress = thumbProgressState.value
+                                        translationX = thumbProgress * tabStepPx
+                                    },
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(styleTabGapDp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ShareCardStyle.entries.forEach { style ->
+                                    val isSelected = selectedStyle == style
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .width(styleTabWidthDp)
+                                            .height(styleTabHeightDp)
+                                            .semantics {
+                                                contentDescription = "切换晒图风格：${style.displayLabel}"
+                                            }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                role = Role.Button,
+                                                onClick = { onSelectStyle(style) },
+                                            ),
+                                    ) {
+                                        Text(
+                                            text = style.displayLabel,
+                                            color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.82f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            letterSpacing = 0.3.sp,
+                                            style = TextStyle(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            modifier = Modifier.graphicsLayer {
+                                                translationY = if (isSelected) (-0.5).dp.toPx() else 0f
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // 有故事时右侧极克制暖沙磨砂微胶囊「复制配文」（两段式触觉：按下上升沿 TICK -> 释放 CONFIRM，1.4s 自动复原）
+                    // 有故事时右侧细长金属微键「复制配文」（4 层 PBR 硬件键 + 两段式触觉）
                     if (story.isNotBlank()) {
-                        val copyInteractionSource = remember { MutableInteractionSource() }
-                        val isCopyPressed by copyInteractionSource.collectIsPressedAsState()
-                        var wasCopyPressed by remember { mutableStateOf(false) }
-                        LaunchedEffect(isCopyPressed) {
-                            if (isCopyPressed && !wasCopyPressed) {
-                                tactile.haptic(HapticCue.TICK)
-                            }
-                            wasCopyPressed = isCopyPressed
-                        }
-                        val copyPressScaleState = animateFloatAsState(
-                            targetValue = if (isCopyPressed) 0.94f else 1f,
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                            label = "sharePreviewCopyCaptionPressScale",
-                        )
-                        val copyBgColor by animateColorAsState(
+                        val copyTintOverlay by animateColorAsState(
                             targetValue = if (isCaptionCopied) {
-                                Color(0xFF2D4A2B).copy(alpha = 0.88f)
+                                Color(0xFF2D5A2A).copy(alpha = 0.45f)
                             } else {
-                                Color(0xFF2B221B).copy(alpha = 0.78f)
+                                Color.Transparent
                             },
                             animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                             label = "sharePreviewCopyCaptionBgColor",
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(styleTabHeightDp + 6.dp)
-                                .graphicsLayer {
-                                    val copyPressScale = copyPressScaleState.value
-                                    scaleX = copyPressScale
-                                    scaleY = copyPressScale
-                                }
-                                .clip(CircleShape)
-                                .background(copyBgColor)
-                                .border(
-                                    width = 0.6.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color(0xFFFFFFFF).copy(alpha = 0.22f),
-                                            Color(0xFF000000).copy(alpha = 0.36f),
-                                        ),
-                                    ),
-                                    shape = CircleShape,
+                        PbrHardwarePillButton(
+                            onClick = {
+                                val formattedCaption = formatShareCaptionForClipboard(
+                                    story = story,
+                                    location = location,
                                 )
-                                .semantics {
-                                    contentDescription = if (isCaptionCopied) "已复制配文" else "复制配文"
+                                if (formattedCaption.isNotEmpty()) {
+                                    clipboardManager.setText(AnnotatedString(formattedCaption))
+                                    tactile.haptic(HapticCue.CONFIRM)
+                                    isCaptionCopied = true
+                                    captionCopiedResetJob?.cancel()
+                                    captionCopiedResetJob = overlayScope.launch {
+                                        delay(1400L)
+                                        isCaptionCopied = false
+                                    }
                                 }
-                                .clickable(
-                                    interactionSource = copyInteractionSource,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = {
-                                        val formattedCaption = formatShareCaptionForClipboard(
-                                            story = story,
-                                            location = location,
-                                        )
-                                        if (formattedCaption.isNotEmpty()) {
-                                            clipboardManager.setText(AnnotatedString(formattedCaption))
-                                            tactile.haptic(HapticCue.CONFIRM)
-                                            isCaptionCopied = true
-                                            captionCopiedResetJob?.cancel()
-                                            captionCopiedResetJob = overlayScope.launch {
-                                                delay(1400L)
-                                                isCaptionCopied = false
-                                            }
-                                        }
-                                    },
-                                )
-                                .padding(horizontal = 12.dp),
+                            },
+                            contentDescription = if (isCaptionCopied) "已复制配文" else "复制配文",
+                            style = PbrHardwarePillStyle.OBSIDIAN,
+                            height = 38.dp,
+                            minWidth = 86.dp,
+                            tactile = tactile,
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            capTintOverlay = copyTintOverlay,
+                            pressLabel = "sharePreviewCopyCaptionPressScale",
                         ) {
                             Text(
                                 text = if (isCaptionCopied) "✓ 已复制" else "复制配文",
-                                color = if (isCaptionCopied) Color(0xFFE7EFE4) else Color(0xFFF3E9DC),
+                                color = if (isCaptionCopied) Color(0xFFE7F5E3) else Color(0xFFF3E9DC),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 letterSpacing = 0.3.sp,
@@ -3455,20 +3319,6 @@ private fun ShareCardPreviewOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(0.86f),
             ) {
-                val saveInteractionSource = remember { MutableInteractionSource() }
-                val isSavePressed by saveInteractionSource.collectIsPressedAsState()
-                var wasSavePressed by remember { mutableStateOf(false) }
-                LaunchedEffect(isSavePressed) {
-                    if (isSavePressed && !wasSavePressed && !isSaving && !isLoading && !isSavedSuccess) {
-                        tactile.haptic(HapticCue.TICK)
-                    }
-                    wasSavePressed = isSavePressed
-                }
-                val savePressScaleState = animateFloatAsState(
-                    targetValue = if (isSavePressed) 0.95f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    label = "sharePreviewSavePressScale",
-                )
                 val saveSuccessBounceScale = remember { Animatable(1f) }
                 LaunchedEffect(isSavedSuccess) {
                     if (isSavedSuccess) {
@@ -3485,165 +3335,94 @@ private fun ShareCardPreviewOverlay(
                         saveSuccessBounceScale.snapTo(1f)
                     }
                 }
-                val savePillBgColor by animateColorAsState(
-                    targetValue = if (isSavedSuccess) Color(0xFFE7EFE4) else Color(0xFFF6EFE4),
+                val saveCapTintOverlay by animateColorAsState(
+                    targetValue = if (isSavedSuccess) Color(0xFF4B7A44).copy(alpha = 0.20f) else Color.Transparent,
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillBgColor",
                 )
-                val savePillBorderTopColor by animateColorAsState(
-                    targetValue = if (isSavedSuccess) Color(0xFF9DB896).copy(alpha = 0.65f) else Color(0xFFFFFFFF).copy(alpha = 0.88f),
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                    label = "sharePreviewSavePillBorderTopColor",
-                )
-                val savePillBorderBottomColor by animateColorAsState(
-                    targetValue = if (isSavedSuccess) Color(0xFF6B8A65).copy(alpha = 0.45f) else Color(0xFFCBBBA4).copy(alpha = 0.55f),
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                    label = "sharePreviewSavePillBorderBottomColor",
-                )
                 val savePillContentColor by animateColorAsState(
-                    targetValue = if (isSavedSuccess) Color(0xFF2D4A2B) else Color(0xFF241C16),
+                    targetValue = if (isSavedSuccess) Color(0xFF234221) else Color(0xFF241C16),
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillContentColor",
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .graphicsLayer {
-                            val savePressScale = savePressScaleState.value
-                            val combinedScale = savePressScale * saveSuccessBounceScale.value
-                            scaleX = combinedScale
-                            scaleY = combinedScale
-                            alpha = if (isSaving) 0.72f else 1f
-                        }
-                        .shadow(
-                            elevation = 8.dp,
-                            shape = pillShape,
-                            ambientColor = Color(0xFF2B1C10).copy(alpha = 0.22f),
-                            spotColor = Color(0xFF1A1008).copy(alpha = 0.28f),
-                        )
-                        .clip(pillShape)
-                        .background(savePillBgColor)
-                        .border(
-                            0.65.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    savePillBorderTopColor,
-                                    savePillBorderBottomColor,
-                                ),
-                            ),
-                            CircleShape,
-                        )
-                        .semantics { contentDescription = if (isSavedSuccess) "已存相册" else "保存晒图卡到相册" }
-                        .clickable(
-                            interactionSource = saveInteractionSource,
-                            indication = null,
-                            enabled = !isSaving && !isLoading && !isSavedSuccess,
-                            role = Role.Button,
-                            onClick = onSaveToGallery,
-                        )
-                        .padding(horizontal = 14.dp),
+                // 左键：暖象牙微哑陶瓷立体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_ivory_cap）
+                PbrHardwarePillButton(
+                    onClick = onSaveToGallery,
+                    contentDescription = if (isSavedSuccess) "已存相册" else "保存晒图卡到相册",
+                    style = PbrHardwarePillStyle.IVORY,
+                    height = 48.dp,
+                    minWidth = 100.dp,
+                    enabled = !isSaving && !isLoading && !isSavedSuccess,
+                    tactile = tactile,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    capTintOverlay = saveCapTintOverlay,
+                    extraScaleProvider = { saveSuccessBounceScale.value },
+                    pressLabel = "sharePreviewSavePressScale",
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (!isSavedSuccess) {
-                        Icon(
-                            imageVector = MuseumVectorIcons.SaveDownload,
-                            contentDescription = null,
-                            tint = savePillContentColor,
-                            modifier = Modifier.size(15.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isSavedSuccess) {
+                            Icon(
+                                imageVector = MuseumVectorIcons.SaveDownload,
+                                contentDescription = null,
+                                tint = savePillContentColor,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                        Text(
+                            text = when {
+                                isSavedSuccess -> "✓ 已存相册"
+                                isSaving -> "保存中…"
+                                else -> "保存晒图卡"
+                            },
+                            color = savePillContentColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.4.sp,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
-                    Text(
-                        text = when {
-                            isSavedSuccess -> "✓ 已存相册"
-                            isSaving -> "保存中…"
-                            else -> "保存晒图卡"
-                        },
-                        color = savePillContentColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.4.sp,
-                        style = TextStyle(
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
                 }
 
-                val shareFriendInteractionSource = remember { MutableInteractionSource() }
-                val isShareFriendPressed by shareFriendInteractionSource.collectIsPressedAsState()
-                var wasShareFriendPressed by remember { mutableStateOf(false) }
-                LaunchedEffect(isShareFriendPressed) {
-                    if (isShareFriendPressed && !wasShareFriendPressed && !isSharing && !isLoading) {
-                        tactile.haptic(HapticCue.TICK)
-                    }
-                    wasShareFriendPressed = isShareFriendPressed
-                }
-                val shareFriendPressScaleState = animateFloatAsState(
-                    targetValue = if (isShareFriendPressed) 0.95f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                    label = "sharePreviewFriendPressScale",
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .graphicsLayer {
-                            val shareFriendPressScale = shareFriendPressScaleState.value
-                            scaleX = shareFriendPressScale
-                            scaleY = shareFriendPressScale
-                            alpha = if (isSharing) 0.72f else 1f
-                        }
-                        .shadow(
-                            elevation = 10.dp,
-                            shape = pillShape,
-                            ambientColor = Color.Black.copy(alpha = 0.28f),
-                            spotColor = Color.Black.copy(alpha = 0.36f),
-                        )
-                        .clip(pillShape)
-                        .background(Color(0xFF1E1B18))
-                        .border(
-                            0.65.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFFFFFFFF).copy(alpha = 0.20f),
-                                    Color(0xFF000000).copy(alpha = 0.35f),
-                                ),
-                            ),
-                            CircleShape,
-                        )
-                        .semantics { contentDescription = "分享晒图卡给好友" }
-                        .clickable(
-                            interactionSource = shareFriendInteractionSource,
-                            indication = null,
-                            enabled = !isSharing && !isLoading,
-                            role = Role.Button,
-                            onClick = onShareToFriends,
-                        )
-                        .padding(horizontal = 14.dp),
+                // 右键：暖黄铜车削金属立体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_brass_cap）
+                PbrHardwarePillButton(
+                    onClick = onShareToFriends,
+                    contentDescription = "分享晒图卡给好友",
+                    style = PbrHardwarePillStyle.BRASS,
+                    height = 48.dp,
+                    minWidth = 100.dp,
+                    enabled = !isSharing && !isLoading,
+                    tactile = tactile,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    pressLabel = "sharePreviewFriendPressScale",
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    Icon(
-                        imageVector = MuseumVectorIcons.Share,
-                        contentDescription = null,
-                        tint = Color(0xFFFBF7F0),
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (isSharing) "准备中…" else "分享给好友",
-                        color = Color(0xFFFBF7F0),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.4.sp,
-                        style = TextStyle(
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.Share,
+                            contentDescription = null,
+                            tint = Color(0xFF241A10),
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (isSharing) "准备中…" else "分享给好友",
+                            color = Color(0xFF241A10),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
                 }
             }
             }

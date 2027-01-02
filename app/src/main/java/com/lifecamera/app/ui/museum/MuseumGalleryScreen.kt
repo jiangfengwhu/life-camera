@@ -17,6 +17,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,9 +69,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +94,7 @@ import coil.request.Disposable
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
+import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -216,29 +220,16 @@ internal fun PostcardRackEditorialHeader(
                 fontWeight = FontWeight.Normal,
                 letterSpacing = 1.2.sp,
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .graphicsLayer {
                         scaleX = capsulePressScale
                         scaleY = capsulePressScale
                         alpha = if (onStatusCapsuleClick != null && !statusCapsuleClickEnabled) 0.55f else 1f
                     }
-                    .height(27.dp)
-                    .clip(capsuleShape)
-                    .background(Color(0xFFB39D86).copy(alpha = 0.42f))
-                    .border(
-                        width = 0.5.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.42f),
-                                Color(0xFF6E5A44).copy(alpha = 0.16f),
-                            ),
-                        ),
-                        shape = capsuleShape,
-                    )
+                    .height(31.dp)
                     .then(
                         if (onStatusCapsuleClick != null) {
                             Modifier
@@ -255,33 +246,45 @@ internal fun PostcardRackEditorialHeader(
                         } else {
                             Modifier
                         },
-                    )
-                    .padding(
-                        start = 11.dp,
-                        end = if (statusCapsuleTrailingIcon != null) 9.dp else 11.dp,
-                        top = 4.dp,
-                        bottom = 4.dp,
                     ),
             ) {
-                Text(
-                    text = statusCapsuleText,
-                    color = Color(0xFF241C16),
-                    fontSize = 11.5.sp,
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.3.sp,
-                    style = TextStyle(
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+                // 拉丝香槟金属/微磨砂亚克力物理铭牌 PBR 贴图（替代扁平半透色块，带微倒角亮边与两端微铆钉）
+                Image(
+                    painter = painterResource(id = R.drawable.pbr_badge_brushed_plaque),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.matchParentSize(),
                 )
-                if (statusCapsuleTrailingIcon != null) {
-                    Icon(
-                        imageVector = statusCapsuleTrailingIcon,
-                        contentDescription = null,
-                        tint = Color(0xFF241C16).copy(alpha = 0.72f),
-                        modifier = Modifier.size(11.dp).offset(y = 0.5.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(
+                        start = 15.dp,
+                        end = if (statusCapsuleTrailingIcon != null) 13.dp else 15.dp,
+                        top = 4.dp,
+                        bottom = 5.dp,
+                    ),
+                ) {
+                    Text(
+                        text = statusCapsuleText,
+                        color = Color(0xFF241C16),
+                        fontSize = 11.5.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.3.sp,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
+                    if (statusCapsuleTrailingIcon != null) {
+                        Icon(
+                            imageVector = statusCapsuleTrailingIcon,
+                            contentDescription = null,
+                            tint = Color(0xFF241C16).copy(alpha = 0.76f),
+                            modifier = Modifier.size(11.dp).offset(y = 0.5.dp),
+                        )
+                    }
                 }
             }
         }

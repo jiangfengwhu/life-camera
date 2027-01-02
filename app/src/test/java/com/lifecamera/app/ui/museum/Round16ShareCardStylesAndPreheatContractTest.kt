@@ -115,13 +115,10 @@ class Round16ShareCardStylesAndPreheatContractTest {
     fun picoAlbumUpgradesClearActionToWarmSandMicroCapsule() {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
         assertTrue(
-            "Pico 相册「清空」须升级为暖沙触控微胶囊（RoundedCornerShape(999.dp)、#F0E6D8、26.dp 等高/10.dp 水平内边距、#6B5948、11.5.sp、minHeight=28.dp）",
-            picoSrc.contains(".heightIn(min = 28.dp)") &&
-                picoSrc.contains(".clip(RoundedCornerShape(999.dp))") &&
-                picoSrc.contains(".background(Color(0xFFF0E6D8))") &&
-                (picoSrc.contains(".padding(horizontal = 9.dp, vertical = 3.dp)") ||
-                    (picoSrc.contains(".height(26.dp)") && picoSrc.contains(".padding(horizontal = 10.dp)"))) &&
-                picoSrc.contains("color = Color(0xFF6B5948)") &&
+            "Pico 相册「清空」须升级为 R37 PBR 象牙白实体硬件微键（PbrHardwarePillStyle.IVORY、height = 30.dp、11.5.sp）",
+            picoSrc.contains("pressLabel = \"albumClearCapsulePressScale\"") &&
+                picoSrc.contains("PbrHardwarePillStyle.IVORY") &&
+                picoSrc.contains("height = 30.dp") &&
                 picoSrc.contains("fontSize = 11.5.sp"),
         )
     }

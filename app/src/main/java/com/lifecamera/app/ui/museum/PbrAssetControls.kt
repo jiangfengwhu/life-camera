@@ -26,8 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lifecamera.app.R
+import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.TactileEngine
 
 /**
  * 与离线 3D PBR 烘焙脚本 `scripts/generate_pbr_ui_assets.py` 严格 1:1 同步的归一化 UV 坐标与资源映射。
@@ -555,6 +560,218 @@ internal fun PolaroidVoiceVinylBadge(
                     .size(width = 1.5.dp, height = 5.5.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
+            )
+        }
+    }
+}
+
+/**
+ * Round 37 全站 4 层极致拟物 PBR 实体硬件长键材质风格（Teenage Engineering / Braun / Leica 工艺）。
+ */
+enum class PbrHardwarePillStyle(
+    @DrawableRes val capRes: Int,
+) {
+    /** 黑曜石阳极氧化拉丝铝实体长键帽 */
+    OBSIDIAN(R.drawable.pbr_btn_pill_obsidian_cap),
+
+    /** 暖象牙微哑陶瓷立体长键帽 */
+    IVORY(R.drawable.pbr_btn_pill_ivory_cap),
+
+    /** 暖黄铜/暖赤陶黄铜车削金属立体长键帽 */
+    BRASS(R.drawable.pbr_btn_pill_brass_cap),
+}
+
+/**
+ * 4 层极致拟物 PBR 实体硬件长键（零 Compose 绘制画布、零高频重组）：
+ * 1. 精密 CNC 凹槽底座（`pbr_btn_pill_obsidian_well`）；
+ * 2. 立体微拱车削键帽（`pbr_btn_pill_obsidian_cap` / `pbr_btn_pill_ivory_cap` / `pbr_btn_pill_brass_cap`），
+ *    带 2.2~2.5dp 立体侧壁裙边与 0.75dp 顶面微倒角高光；
+ * 3. 清晰内雕图标/标签内容层；
+ * 4. 按下瞬间在 `graphicsLayer` 零重组下沉 `+1.8.dp` + `scale = 0.985f`，并伴随上升沿 `HapticCue.TICK`。
+ */
+@Composable
+fun PbrHardwarePillButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    style: PbrHardwarePillStyle,
+    modifier: Modifier = Modifier,
+    height: Dp = 46.dp,
+    minWidth: Dp = 84.dp,
+    enabled: Boolean = true,
+    tactile: TactileEngine? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp),
+    capTintOverlay: Color = Color.Transparent,
+    extraScaleProvider: () -> Float = { 1f },
+    pressLabel: String = "pbrHardwarePillPress",
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed, enabled) {
+        if (isPressed && !wasPressed && enabled) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
+    val pressProgressState = animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = pressLabel,
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(height)
+            .widthIn(min = minWidth)
+            .graphicsLayer {
+                val extraScale = extraScaleProvider()
+                scaleX = extraScale
+                scaleY = extraScale
+                alpha = if (enabled) 1f else 0.56f
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        // 层 ①：精密 CNC 凹槽底座 Well
+        Image(
+            painter = painterResource(id = R.drawable.pbr_btn_pill_obsidian_well),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.matchParentSize(),
+        )
+        // 层 ② + ③：立体微拱键帽 Cap + 内雕图标/文案（按下时 graphicsLayer 零重组下沉 +1.8.dp + 0.985f）
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    val p = pressProgressState.value
+                    translationY = p * 1.8.dp.toPx()
+                    val s = 1f - 0.015f * p
+                    scaleX = s
+                    scaleY = s
+                },
+        ) {
+            Image(
+                painter = painterResource(id = style.capRes),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.matchParentSize(),
+            )
+            if (capTintOverlay.alpha > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                        .clip(CircleShape)
+                        .background(capTintOverlay),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .padding(contentPadding)
+                    .graphicsLayer {
+                        translationY = (-0.8).dp.toPx()
+                    },
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * 4 层极致拟物 PBR 实体硬件圆形功能键（复用精密圆凹槽 `pbr_btn_edit_well` + 车削拉丝圆键帽 `pbr_btn_round_metal_cap`）：
+ * - 按下瞬间在 `graphicsLayer` 零重组下沉 `+1.8.dp` + `scale = 0.985f`，零 Compose 绘制画布。
+ */
+@Composable
+fun PbrHardwareRoundButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp,
+    enabled: Boolean = true,
+    tactile: TactileEngine? = null,
+    pressLabel: String = "pbrHardwareRoundPress",
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed, enabled) {
+        if (isPressed && !wasPressed && enabled) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
+    val pressProgressState = animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+        label = pressLabel,
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                alpha = if (enabled) 1f else 0.52f
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        // 层 ①：精密圆形凹槽底座 Well（0 KB 增量复用 pbr_btn_edit_well）
+        Image(
+            painter = painterResource(id = R.drawable.pbr_btn_edit_well),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // 层 ② + ③：车削拉丝圆键帽 Cap + 内雕图标（graphicsLayer 零重组下沉 +1.8.dp + 0.985f）
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = pressProgressState.value
+                    translationY = p * 1.8.dp.toPx()
+                    val s = 1f - 0.015f * p
+                    scaleX = s
+                    scaleY = s
+                },
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.pbr_btn_round_metal_cap),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = (-0.6).dp.toPx()
+                    },
+                content = content,
             )
         }
     }
