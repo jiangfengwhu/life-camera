@@ -56,9 +56,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -379,6 +383,87 @@ internal object RackVoiceBadgeAnodizedBevelSpec {
 }
 
 /**
+ * 3D 镀铬明信片书架「中心主轴 & 底座法兰盘」纯 Kotlin 零 Android 依赖工业光学契约（Round 98）：
+ * - 中心主轴纵向各向异性暖白高光带：`#FFFBF2 @ 0.20f -> 0f`，带宽 `0.34f * width`，顶部 `0%..14%` 柔和渐入；
+ * - 主轴–法兰盘轴孔领口机械咬合接触暗影 AO：`#241B12 @ 0.34f -> 0f`，横向 `38%`、纵向 `22%`，严格裁剪在法兰盘内沿；
+ * - 底座法兰盘顶沿 Yaw 联动倒角扫光：`0.7.dp`、`#FFFDF7 @ 0.30f -> 0f`，随 `effectiveYawDeg` 平滑扫掠；
+ * - 底座法兰盘底部接地接触暗影：`2.2.dp`、`#2B1C0E @ 0.22f -> 0f`，压实底座于方形十字底架交汇处。
+ */
+internal object RackCenterPoleAndFlangeOpticsSpec {
+    const val SPECULAR_CENTER_MIN_FRACTION: Float = 0.28f
+    const val SPECULAR_CENTER_MAX_FRACTION: Float = 0.72f
+    const val SPECULAR_CENTER_DEFAULT_FRACTION: Float = 0.50f
+    const val SPECULAR_SWEEP_AMPLITUDE: Float = 0.22f
+
+    // 1. 中心主轴圆柱面各向异性暖白高光带
+    const val POLE_SPECULAR_COLOR_ARGB: Long = 0xFFFFFBF2L
+    const val POLE_SPECULAR_ALPHA: Float = 0.20f
+    const val POLE_SPECULAR_WIDTH_FRACTION: Float = 0.34f
+    const val POLE_SPECULAR_TOP_FADE_START_FRACTION: Float = 0.0f
+    const val POLE_SPECULAR_TOP_FADE_END_FRACTION: Float = 0.14f
+
+    // 2. 主轴–法兰盘轴孔机械咬合接触暗影 AO（领口）
+    const val COLLAR_CONTACT_AO_COLOR_ARGB: Long = 0xFF241B12L
+    const val COLLAR_CONTACT_AO_ALPHA: Float = 0.34f
+    const val COLLAR_CONTACT_AO_WIDTH_FRACTION: Float = 0.38f
+    const val COLLAR_CONTACT_AO_HEIGHT_FRACTION: Float = 0.22f
+
+    // 3. 底座法兰盘顶沿 Yaw 联动倒角扫光
+    const val FLANGE_TOP_BEVEL_GLINT_STROKE_DP: Float = 0.7f
+    const val FLANGE_TOP_BEVEL_GLINT_COLOR_ARGB: Long = 0xFFFFFDF7L
+    const val FLANGE_TOP_BEVEL_GLINT_ALPHA: Float = 0.30f
+
+    // 4. 底座法兰盘底部接地暗影
+    const val FLANGE_GROUND_SHADOW_HEIGHT_DP: Float = 2.2f
+    const val FLANGE_GROUND_SHADOW_COLOR_ARGB: Long = 0xFF2B1C0EL
+    const val FLANGE_GROUND_SHADOW_ALPHA: Float = 0.22f
+
+    // 法兰盘贴图内轮廓相对包围盒比例（严格对应 pbr_rack_base_flange.webp 实心金属盘面）
+    internal const val FLANGE_DISC_LEFT_FRACTION: Float = 0.165f
+    internal const val FLANGE_DISC_TOP_FRACTION: Float = 0.275f
+    internal const val FLANGE_DISC_RIGHT_FRACTION: Float = 0.835f
+    internal const val FLANGE_DISC_BOTTOM_FRACTION: Float = 0.765f
+    internal const val FLANGE_CENTER_Y_FRACTION: Float = 0.52f
+
+    /**
+     * 将任意旋转角安全归一化至 `[0f, 360f)`；`NaN` / `±Infinity` 安全回退至 `0f`。
+     */
+    fun normalizeYawDegrees(yawDegrees: Float): Float {
+        if (!yawDegrees.isFinite()) return 0f
+        val mod = yawDegrees % 360f
+        return if (mod < 0f) mod + 360f else if (mod == -0.0f) 0f else mod
+    }
+
+    /**
+     * 计算中心主轴柱面各向异性暖白高光带的水平中心比例（`[0.28f, 0.72f]`）：
+     * - 融合 `PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG` 后经正弦相位平滑映射；
+     * - `NaN` / `±Infinity` 安全回退至 `0.50f`。
+     */
+    fun computePoleSpecularCenterFraction(yawDegrees: Float): Float {
+        if (!yawDegrees.isFinite()) return SPECULAR_CENTER_DEFAULT_FRACTION
+        val effectiveYawDeg = normalizeYawDegrees(yawDegrees + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG)
+        val phase = sin(Math.toRadians(effectiveYawDeg.toDouble())).toFloat()
+        if (!phase.isFinite()) return SPECULAR_CENTER_DEFAULT_FRACTION
+        return (SPECULAR_CENTER_DEFAULT_FRACTION + phase * SPECULAR_SWEEP_AMPLITUDE)
+            .coerceIn(SPECULAR_CENTER_MIN_FRACTION, SPECULAR_CENTER_MAX_FRACTION)
+    }
+
+    /**
+     * 计算底座法兰盘顶沿倒角扫光高光峰值的水平中心比例（`[0.28f, 0.72f]`）：
+     * - 随 `effectiveYawDeg` 与中心主轴同源正弦相位平滑联动；
+     * - `NaN` / `±Infinity` 安全回退至 `0.50f`。
+     */
+    fun computeFlangeGlintCenterFraction(yawDegrees: Float): Float {
+        if (!yawDegrees.isFinite()) return SPECULAR_CENTER_DEFAULT_FRACTION
+        val effectiveYawDeg = normalizeYawDegrees(yawDegrees + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG)
+        val phase = sin(Math.toRadians(effectiveYawDeg.toDouble())).toFloat()
+        if (!phase.isFinite()) return SPECULAR_CENTER_DEFAULT_FRACTION
+        return (SPECULAR_CENTER_DEFAULT_FRACTION + phase * SPECULAR_SWEEP_AMPLITUDE)
+            .coerceIn(SPECULAR_CENTER_MIN_FRACTION, SPECULAR_CENTER_MAX_FRACTION)
+    }
+}
+
+/**
  * 1:1 复刻 `docs/书架.mp4` 的真 3D 四面旋转镀铬金属明信片架（零 Compose Canvas 组件，零渐隐切换）：
  * - 统一使用 `PostcardRackContract.projectRackPoint` 3D 透视投影数学绘制：
  *   4 根极细亮银垂直角丝（顶部柔和淡入雾中，底部与方形线框底架四角严丝合缝焊接）、
@@ -410,7 +495,9 @@ fun PostcardRack3D(
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
+    enableCenterPoleAndFlangeOpticsOverride: Boolean? = null,
 ) {
+    val enableCenterPoleAndFlangeOptics = enableCenterPoleAndFlangeOpticsOverride ?: true
     val density = LocalDensity.current
     val tierCount = remember(memories.size) { PostcardRackContract.computeTierCount(memories.size) }
 
@@ -567,7 +654,12 @@ fun PostcardRack3D(
                 .align(Alignment.TopCenter)
                 .zIndex(PostcardRackContract.Z_INDEX_CENTER_POLE)
                 .width(16.dp)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .rackCenterPoleAnisotropicSpecular(
+                    rackYawDegreesProvider = rackYawDegreesProvider,
+                    reduceMotion = reduceMotion,
+                    enabled = enableCenterPoleAndFlangeOptics,
+                ),
         )
 
         // 3b. 底座中心拉丝镀铬微倒角法兰盘 PBR 贴图（严格锁定中心轴与方形底座十字交汇点，scaleY = 0.62f 透视压扁贴合水平底架，零 Canvas）
@@ -584,7 +676,12 @@ fun PostcardRack3D(
                 .graphicsLayer {
                     scaleY = 0.62f
                     translationY = baseFlangeCenterYPx - size.height * 0.52f
-                },
+                }
+                .rackBaseFlangeOptics(
+                    rackYawDegreesProvider = rackYawDegreesProvider,
+                    reduceMotion = reduceMotion,
+                    enabled = enableCenterPoleAndFlangeOptics,
+                ),
         )
 
         // 4. 前半底框 + 前侧垂直角丝 + 侧面外探 3D 镀铬双 U 形托篮（位于侧面明信片之前、正面明信片之后）
@@ -2004,6 +2101,204 @@ private fun Modifier.inlineVoiceAmberHalo(isPlaying: Boolean): Modifier =
                 drawCircle(
                     brush = haloBrush,
                     radius = haloRadius,
+                )
+            }
+        }
+    }
+
+/**
+ * 中心主轴（`pbr_rack_center_pole` 内沿）Yaw 联动纵向各向异性暖白高光带：
+ * - 延迟在 `drawWithCache { onDrawWithContent { ... } }` 阶段读取 `rackYawDegreesProvider()`（降动效锁定 `0°`）；
+ * - 带宽 `0.34f * width`，主色 `#FFFBF2 @ 0.20f -> 0f`，顶部 `0%..14%` 柔和渐入衔接顶框 AO。
+ */
+private fun Modifier.rackCenterPoleAnisotropicSpecular(
+    rackYawDegreesProvider: () -> Float,
+    reduceMotion: Boolean,
+    enabled: Boolean,
+): Modifier =
+    drawWithCache {
+        val specularColor = Color(RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_COLOR_ARGB)
+        val bandHalfWidthPx = (size.width * RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_WIDTH_FRACTION * 0.5f)
+            .coerceAtLeast(1f)
+        val topFadeStartY = size.height * RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_TOP_FADE_START_FRACTION
+        val topFadeEndY = size.height * RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_TOP_FADE_END_FRACTION
+        val topFadeHeight = (topFadeEndY - topFadeStartY).coerceAtLeast(0f)
+        val topFadeSteps = 8
+        onDrawWithContent {
+            drawContent()
+            if (!enabled || size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+
+            val rawYaw = if (reduceMotion) 0f else rackYawDegreesProvider()
+            val centerFraction = RackCenterPoleAndFlangeOpticsSpec.computePoleSpecularCenterFraction(rawYaw)
+            val centerX = size.width * centerFraction
+            val leftX = (centerX - bandHalfWidthPx).coerceAtLeast(0f)
+            val rightX = (centerX + bandHalfWidthPx).coerceAtMost(size.width)
+            if (rightX <= leftX) return@onDrawWithContent
+
+            // 1. 顶部 0%..14% 柔和渐入衔接顶框 AO
+            if (topFadeHeight > 0.5f) {
+                val sliceH = topFadeHeight / topFadeSteps
+                for (step in 0 until topFadeSteps) {
+                    val progress = (step + 0.5f) / topFadeSteps
+                    val sliceAlpha = RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_ALPHA * progress
+                    val sliceBrush = Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.5f to specularColor.copy(alpha = sliceAlpha),
+                        1.0f to Color.Transparent,
+                        startX = leftX,
+                        endX = rightX,
+                    )
+                    drawRect(
+                        brush = sliceBrush,
+                        topLeft = Offset(leftX, topFadeStartY + step * sliceH),
+                        size = Size(rightX - leftX, sliceH + 0.5f),
+                    )
+                }
+            }
+
+            // 2. 主体柱面纵向各向异性暖白高光带（14%..100%）
+            val bodyBrush = Brush.horizontalGradient(
+                0.0f to Color.Transparent,
+                0.5f to specularColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_ALPHA),
+                1.0f to Color.Transparent,
+                startX = leftX,
+                endX = rightX,
+            )
+            drawRect(
+                brush = bodyBrush,
+                topLeft = Offset(leftX, topFadeEndY),
+                size = Size(rightX - leftX, (size.height - topFadeEndY).coerceAtLeast(0f)),
+            )
+        }
+    }
+
+/**
+ * 底座法兰盘（`pbr_rack_base_flange`）三层工业光学闭环（零重组 `drawWithCache / onDrawWithContent`）：
+ * 1. 底部 `2.2.dp` 暖褐接地接触暗影（`#2B1C0E @ 0.22f -> 0f`），在主体绘制前压实于底架交汇处；
+ * 2. 中心轴孔领口椭圆暖深褐接触暗影 AO（`#241B12 @ 0.34f -> 0f`，横向 `38%`、纵向 `22%`，严格裁剪在法兰盘内沿）；
+ * 3. 顶沿 `0.7.dp` 倒角弧段 Yaw 联动暖白镜面反光（`#FFFDF7 @ 0.30f -> 0f`，降动效锁定 `0°`）。
+ */
+private fun Modifier.rackBaseFlangeOptics(
+    rackYawDegreesProvider: () -> Float,
+    reduceMotion: Boolean,
+    enabled: Boolean,
+): Modifier =
+    drawWithCache {
+        val discLeft = size.width * RackCenterPoleAndFlangeOpticsSpec.FLANGE_DISC_LEFT_FRACTION
+        val discTop = size.height * RackCenterPoleAndFlangeOpticsSpec.FLANGE_DISC_TOP_FRACTION
+        val discRight = size.width * RackCenterPoleAndFlangeOpticsSpec.FLANGE_DISC_RIGHT_FRACTION
+        val discBottom = size.height * RackCenterPoleAndFlangeOpticsSpec.FLANGE_DISC_BOTTOM_FRACTION
+        val discRect = Rect(discLeft, discTop, discRight, discBottom)
+        val discClipPath = Path().apply {
+            addOval(discRect)
+        }
+
+        // 1. 底部 2.2.dp 暖褐接地接触暗影缓存几何与画刷
+        val groundShadowHeightPx = RackCenterPoleAndFlangeOpticsSpec.FLANGE_GROUND_SHADOW_HEIGHT_DP.dp.toPx()
+            .coerceAtLeast(1f)
+        val groundShadowWidthPx = (discRect.width * 0.96f).coerceAtLeast(2f)
+        val groundShadowCenter = Offset(size.width * 0.5f, discBottom + groundShadowHeightPx * 0.25f)
+        val groundShadowColor = Color(RackCenterPoleAndFlangeOpticsSpec.FLANGE_GROUND_SHADOW_COLOR_ARGB)
+        val groundShadowRadius = (groundShadowWidthPx * 0.5f).coerceAtLeast(1f)
+        val groundShadowScaleY = (groundShadowHeightPx / groundShadowWidthPx).coerceIn(0.05f, 1f)
+        val groundShadowBrush = Brush.radialGradient(
+            0.0f to groundShadowColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.FLANGE_GROUND_SHADOW_ALPHA),
+            0.62f to groundShadowColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.FLANGE_GROUND_SHADOW_ALPHA * 0.52f),
+            1.0f to Color.Transparent,
+            center = groundShadowCenter,
+            radius = groundShadowRadius,
+        )
+
+        // 2. 中心轴孔领口机械咬合接触暗影 AO 缓存几何与画刷（横向 38%、纵向 22%）
+        val collarWidthPx = (size.width * RackCenterPoleAndFlangeOpticsSpec.COLLAR_CONTACT_AO_WIDTH_FRACTION)
+            .coerceAtLeast(2f)
+        val collarHeightPx = (size.height * RackCenterPoleAndFlangeOpticsSpec.COLLAR_CONTACT_AO_HEIGHT_FRACTION)
+            .coerceAtLeast(2f)
+        val collarCenter = Offset(
+            size.width * 0.5f,
+            size.height * RackCenterPoleAndFlangeOpticsSpec.FLANGE_CENTER_Y_FRACTION,
+        )
+        val collarRadius = (collarWidthPx * 0.5f).coerceAtLeast(1f)
+        val collarScaleY = (collarHeightPx / collarWidthPx).coerceIn(0.1f, 2f)
+        val collarAoColor = Color(RackCenterPoleAndFlangeOpticsSpec.COLLAR_CONTACT_AO_COLOR_ARGB)
+        val collarAoBrush = Brush.radialGradient(
+            0.0f to collarAoColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.COLLAR_CONTACT_AO_ALPHA),
+            0.55f to collarAoColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.COLLAR_CONTACT_AO_ALPHA * 0.58f),
+            1.0f to Color.Transparent,
+            center = collarCenter,
+            radius = collarRadius,
+        )
+
+        // 3. 法兰盘顶沿 0.7.dp 倒角扫光描边样式与色值
+        val bevelGlintStrokePx = RackCenterPoleAndFlangeOpticsSpec.FLANGE_TOP_BEVEL_GLINT_STROKE_DP.dp.toPx()
+            .coerceAtLeast(0.75f)
+        val bevelGlintStroke = Stroke(width = bevelGlintStrokePx, cap = StrokeCap.Round)
+        val bevelGlintColor = Color(RackCenterPoleAndFlangeOpticsSpec.FLANGE_TOP_BEVEL_GLINT_COLOR_ARGB)
+        val bevelArcInset = bevelGlintStrokePx * 0.5f
+        val bevelArcTopLeft = Offset(discRect.left + bevelArcInset, discRect.top + bevelArcInset)
+        val bevelArcSize = Size(
+            (discRect.width - bevelArcInset * 2f).coerceAtLeast(1f),
+            (discRect.height - bevelArcInset * 2f).coerceAtLeast(1f),
+        )
+        val bevelGlintHalfSpanPx = (discRect.width * 0.36f).coerceAtLeast(4f)
+
+        onDrawWithContent {
+            // 底部接地接触暗影在法兰盘本体之前落笔，将底座稳固压实在十字底架交汇处
+            if (enabled && size.width > 0f && size.height > 0f) {
+                withTransform({
+                    scale(
+                        scaleX = 1f,
+                        scaleY = groundShadowScaleY,
+                        pivot = groundShadowCenter,
+                    )
+                }) {
+                    drawCircle(
+                        brush = groundShadowBrush,
+                        radius = groundShadowRadius,
+                        center = groundShadowCenter,
+                    )
+                }
+            }
+
+            drawContent()
+            if (!enabled || size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+
+            // 严格裁剪在法兰盘实心金属内沿，绘制轴孔领口 AO 与顶沿 Yaw 联动倒角扫光
+            clipPath(discClipPath) {
+                withTransform({
+                    scale(
+                        scaleX = 1f,
+                        scaleY = collarScaleY,
+                        pivot = collarCenter,
+                    )
+                }) {
+                    drawCircle(
+                        brush = collarAoBrush,
+                        radius = collarRadius,
+                        center = collarCenter,
+                    )
+                }
+
+                val rawYaw = if (reduceMotion) 0f else rackYawDegreesProvider()
+                val glintCenterFraction = RackCenterPoleAndFlangeOpticsSpec.computeFlangeGlintCenterFraction(rawYaw)
+                val glintCenterX = size.width * glintCenterFraction
+                val glintStartX = glintCenterX - bevelGlintHalfSpanPx
+                val glintEndX = glintCenterX + bevelGlintHalfSpanPx
+                val bevelGlintBrush = Brush.horizontalGradient(
+                    0.0f to Color.Transparent,
+                    0.5f to bevelGlintColor.copy(alpha = RackCenterPoleAndFlangeOpticsSpec.FLANGE_TOP_BEVEL_GLINT_ALPHA),
+                    1.0f to Color.Transparent,
+                    startX = glintStartX,
+                    endX = glintEndX,
+                )
+                drawArc(
+                    brush = bevelGlintBrush,
+                    startAngle = 202f,
+                    sweepAngle = 136f,
+                    useCenter = false,
+                    topLeft = bevelArcTopLeft,
+                    size = bevelArcSize,
+                    style = bevelGlintStroke,
                 )
             }
         }
