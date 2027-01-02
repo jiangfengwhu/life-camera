@@ -88,7 +88,7 @@ class Round18MotionAndZeroRecompositionContractTest {
 
         assertTrue(
             "晒图双风格切换须使用单一底层白色滑块（animateFloatAsState + spring(0.78f, 460f) 驱动 graphicsLayer translationX）",
-            overlaySrc.contains("val thumbProgress by animateFloatAsState(") &&
+            overlaySrc.contains("val thumbProgressState = animateFloatAsState(") &&
                 overlaySrc.contains("dampingRatio = 0.78f, stiffness = 460f") &&
                 overlaySrc.contains("translationX = thumbProgress * tabStepPx"),
         )

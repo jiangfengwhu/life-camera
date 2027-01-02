@@ -324,7 +324,7 @@ internal fun PicoEmbeddedAlbumPage(
                         }
                         wasClearPressed = isClearPressed
                     }
-                    val clearPressScale by animateFloatAsState(
+                    val clearPressScaleState = animateFloatAsState(
                         targetValue = if (isClearPressed) 0.94f else 1f,
                         animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                         label = "albumClearCapsulePressScale",
@@ -334,6 +334,7 @@ internal fun PicoEmbeddedAlbumPage(
                         modifier = Modifier
                             .heightIn(min = 28.dp)
                             .graphicsLayer {
+                                val clearPressScale = clearPressScaleState.value
                                 scaleX = clearPressScale
                                 scaleY = clearPressScale
                             }
@@ -380,7 +381,7 @@ internal fun PicoEmbeddedAlbumPage(
                 }
                 wasMoreAlbumPressed = isMoreAlbumPressed
             }
-            val moreAlbumPressScale by animateFloatAsState(
+            val moreAlbumPressScaleState = animateFloatAsState(
                 targetValue = if (isMoreAlbumPressed && !isBatchRunning) 0.95f else 1f,
                 animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                 label = "albumMoreCapsulePressScale",
@@ -390,6 +391,7 @@ internal fun PicoEmbeddedAlbumPage(
                 modifier = Modifier
                     .heightIn(min = 28.dp)
                     .graphicsLayer {
+                        val moreAlbumPressScale = moreAlbumPressScaleState.value
                         scaleX = moreAlbumPressScale
                         scaleY = moreAlbumPressScale
                     }
@@ -582,12 +584,12 @@ internal fun PicoEmbeddedAlbumPage(
                             val tileShape = RoundedCornerShape(10.dp)
                             val tileInteractionSource = remember { MutableInteractionSource() }
                             val isTilePressed by tileInteractionSource.collectIsPressedAsState()
-                            val tilePressScale by animateFloatAsState(
+                            val tilePressScaleState = animateFloatAsState(
                                 targetValue = if (isTilePressed) 0.95f else 1f,
                                 animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                                 label = "albumTilePressScale",
                             )
-                            val tileSelectedScale by animateFloatAsState(
+                            val tileSelectedScaleState = animateFloatAsState(
                                 targetValue = if (isSelected) 0.965f else 1f,
                                 animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
                                 label = "albumTileSelectedScale",
@@ -598,7 +600,7 @@ internal fun PicoEmbeddedAlbumPage(
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .graphicsLayer {
-                                        val combinedScale = tilePressScale * tileSelectedScale
+                                        val combinedScale = tilePressScaleState.value * tileSelectedScaleState.value
                                         scaleX = combinedScale
                                         scaleY = combinedScale
                                     }
@@ -827,7 +829,7 @@ internal fun PicoEmbeddedAlbumPage(
                     }
                     wasCtaPressed = isCtaPressed
                 }
-                val ctaPressScale by animateFloatAsState(
+                val ctaPressScaleState = animateFloatAsState(
                     targetValue = if (isCtaPressed && canImport) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                     label = "albumCtaPressScale",
@@ -849,6 +851,7 @@ internal fun PicoEmbeddedAlbumPage(
                         .fillMaxWidth()
                         .height(40.dp)
                         .graphicsLayer {
+                            val ctaPressScale = ctaPressScaleState.value
                             scaleX = ctaPressScale
                             scaleY = ctaPressScale
                             alpha = if (isDeniedEmpty && !canImport) 0.42f else 1f
