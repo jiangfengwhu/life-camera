@@ -44,7 +44,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -318,6 +321,18 @@ object PaperJournalExporter {
                         minDimPx = minDim,
                     )
                 }
+
+                // 6. 极克制典藏手写签名水印（仅在存在真实手账二创且右下角无碰撞时绘制）
+                coroutineContext.ensureActive()
+                drawArchivalSignatureIfEligible(
+                    context = context,
+                    bitmap = outputBitmap,
+                    canvas = canvas,
+                    document = cleanDoc,
+                    canvasWidthPx = outW,
+                    canvasHeightPx = outH,
+                    minDimPx = minDim,
+                )
 
                 outputBitmap
             } catch (t: Throwable) {
@@ -950,6 +965,91 @@ object PaperJournalExporter {
         canvas.restore()
     }
 
+    private fun drawArchivalSignatureIfEligible(
+        context: Context,
+        bitmap: Bitmap,
+        canvas: Canvas,
+        document: PaperJournalDocument,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        minDimPx: Float,
+    ) {
+        if (!PaperJournalArchivalSignatureSpec.shouldRenderSignature(
+                hasStrokes = document.strokes.isNotEmpty(),
+                hasStickers = document.stickers.isNotEmpty(),
+                hasTextNotes = document.textNotes.isNotEmpty(),
+            )
+        ) {
+            return
+        }
+        if (canvasWidthPx <= 0f || canvasHeightPx <= 0f || bitmap.width <= 0 || bitmap.height <= 0) {
+            return
+        }
+
+        val marginPx = PaperJournalArchivalSignatureSpec.computeMarginPx(minDimPx)
+        val textSizePx = PaperJournalArchivalSignatureSpec.computeTextSizePx(minDimPx)
+        val typeface = resolveAndroidTypeface(context, JournalTextFontStyle.HANDWRITING_SERIF)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            this.textSize = textSizePx
+            this.textAlign = Paint.Align.RIGHT
+            this.isSubpixelText = true
+        }
+
+        val textWidthPx = paint.measureText(PaperJournalArchivalSignatureSpec.SIGNATURE_TEXT)
+            .coerceAtLeast(textSizePx)
+        val fm = paint.fontMetrics
+        val rightX = (canvasWidthPx - marginPx).coerceIn(0f, canvasWidthPx)
+        val bottomY = (canvasHeightPx - marginPx).coerceIn(0f, canvasHeightPx)
+        val baselineY = bottomY - fm.descent
+        val sigLeftPx = (rightX - textWidthPx).coerceIn(0f, canvasWidthPx)
+        val sigTopPx = (baselineY + fm.ascent).coerceIn(0f, canvasHeightPx)
+
+        val signatureBoxNormalized = PaperJournalArchivalSignatureSpec.toNormalizedAabb(
+            leftPx = sigLeftPx,
+            topPx = sigTopPx,
+            rightPx = rightX,
+            bottomPx = bottomY,
+            canvasWidthPx = canvasWidthPx,
+            canvasHeightPx = canvasHeightPx,
+        )
+
+        if (PaperJournalArchivalSignatureSpec.shouldYieldForUserArtwork(
+                signatureBoxNormalized = signatureBoxNormalized,
+                stickers = document.stickers,
+                textNotes = document.textNotes,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                minDimPx = minDimPx,
+            )
+        ) {
+            return
+        }
+
+        val samplePoints = PaperJournalArchivalSignatureSpec.computeSampleGridPoints(
+            leftPx = sigLeftPx,
+            topPx = sigTopPx,
+            rightPx = rightX,
+            bottomPx = bottomY,
+            bitmapWidth = bitmap.width,
+            bitmapHeight = bitmap.height,
+        )
+        val samples = IntArray(samplePoints.size) { index ->
+            val (px, py) = samplePoints[index]
+            bitmap.getPixel(px, py)
+        }
+        val backgroundLuminance = PaperJournalArchivalSignatureSpec.computePatchRelativeLuminance(samples)
+        val palette = PaperJournalArchivalSignatureSpec.resolveSignatureInkPalette(backgroundLuminance)
+
+        paint.color = palette.textColorArgb
+        val shadowRadiusPx = palette.computeShadowRadiusPx(minDimPx)
+        val shadowDyPx = palette.computeShadowDyPx(minDimPx)
+        if (shadowRadiusPx > 0f) {
+            paint.setShadowLayer(shadowRadiusPx, 0f, shadowDyPx, palette.shadowColorArgb)
+        }
+        canvas.drawText(PaperJournalArchivalSignatureSpec.SIGNATURE_TEXT, rightX, baselineY, paint)
+    }
+
     internal fun resolveAndroidTypeface(context: Context, style: JournalTextFontStyle): Typeface {
         return when (style) {
             JournalTextFontStyle.HANDWRITING_SERIF -> runCatching {
@@ -1002,5 +1102,348 @@ object PaperJournalExporter {
         files.sortedByDescending { it.lastModified() }
             .drop(maxKeep)
             .forEach { old -> runCatching { old.delete() } }
+    }
+}
+
+/**
+ * 归一化 `[0f, 1f]` 轴对齐包围盒（纯 Kotlin，零 Android 依赖）。
+ */
+internal data class NormalizedAabb(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    /** 向四周外扩指定归一化呼吸缓冲，并钳制在 `[0f, 1f]`。 */
+    fun expanded(buffer: Float): NormalizedAabb {
+        val safeBuffer = if (buffer.isFinite() && buffer > 0f) buffer else 0f
+        return NormalizedAabb(
+            left = (left - safeBuffer).coerceIn(0f, 1f),
+            top = (top - safeBuffer).coerceIn(0f, 1f),
+            right = (right + safeBuffer).coerceIn(0f, 1f),
+            bottom = (bottom + safeBuffer).coerceIn(0f, 1f),
+        )
+    }
+
+    /** 判断两个归一化 AABB 是否存在任意重叠（含边相接）。 */
+    fun intersects(other: NormalizedAabb): Boolean =
+        left <= other.right && right >= other.left && top <= other.bottom && bottom >= other.top
+}
+
+/**
+ * 典藏手写签名水印双态自适应墨色与微影规格（纯 Kotlin，零 Android 依赖）。
+ */
+internal data class ArchivalSignatureInkPalette(
+    val isDarkBackground: Boolean,
+    val textColorRgb: Int,
+    val textAlpha: Float,
+    val textColorArgb: Int,
+    val shadowColorRgb: Int,
+    val shadowAlpha: Float,
+    val shadowColorArgb: Int,
+    val shadowRadiusRatio: Float,
+    val shadowDyRatio: Float,
+) {
+    fun computeShadowRadiusPx(minDimPx: Float): Float {
+        val safeMinDim = if (minDimPx.isFinite() && minDimPx > 0f) minDimPx else 360f
+        return safeMinDim * shadowRadiusRatio
+    }
+
+    fun computeShadowDyPx(minDimPx: Float): Float {
+        val safeMinDim = if (minDimPx.isFinite() && minDimPx > 0f) minDimPx else 360f
+        return safeMinDim * shadowDyRatio
+    }
+}
+
+/**
+ * 手账合成导出典藏手写签名水印（`— 像诉`）纯 Kotlin 契约（零 Android 依赖，可纯 JVM 单测）。
+ *
+ * 设计原则：
+ * - 仅当手账存在真实二创内容（笔迹、贴纸或文字便签）时绘制；空文档严格零绘制；
+ * - 对底图右下角签名区域按 5×3（15 点）均匀网格采样，遵循 Rec.709 计算相对亮度；
+ * - 按亮度阈值 `0.52f` 自动切换暗底暖象牙墨与亮底暖浓咖墨及微弱立体影/奶白描光；
+ * - 签名包围盒归一化并外扩 `0.015f` 呼吸缓冲，若与任一用户贴纸或便签发生 AABB 碰撞则静默退让。
+ */
+internal object PaperJournalArchivalSignatureSpec {
+
+    const val SIGNATURE_TEXT: String = "— 像诉"
+
+    const val LUMINANCE_THRESHOLD: Float = 0.52f
+    const val DEFAULT_FALLBACK_LUMINANCE: Float = 0.5f
+
+    const val MARGIN_RATIO: Float = 0.036f
+    const val TEXT_SIZE_RATIO: Float = 0.026f
+    const val MIN_TEXT_SIZE_PX: Float = 22f
+    const val MAX_TEXT_SIZE_PX: Float = 44f
+
+    const val COLLISION_BUFFER: Float = 0.015f
+
+    const val SAMPLE_GRID_COLS: Int = 5
+    const val SAMPLE_GRID_ROWS: Int = 3
+
+    const val DARK_BG_TEXT_RGB: Int = 0xF4ECE0
+    const val DARK_BG_TEXT_ALPHA: Float = 0.80f
+    const val DARK_BG_SHADOW_RGB: Int = 0x1E1813
+    const val DARK_BG_SHADOW_ALPHA: Float = 0.36f
+    const val DARK_BG_SHADOW_RADIUS_RATIO: Float = 0.004f
+    const val DARK_BG_SHADOW_DY_RATIO: Float = 0.0012f
+
+    const val LIGHT_BG_TEXT_RGB: Int = 0x3E3228
+    const val LIGHT_BG_TEXT_ALPHA: Float = 0.76f
+    const val LIGHT_BG_SHADOW_RGB: Int = 0xFBF6EE
+    const val LIGHT_BG_SHADOW_ALPHA: Float = 0.42f
+    const val LIGHT_BG_SHADOW_RADIUS_RATIO: Float = 0.004f
+    const val LIGHT_BG_SHADOW_DY_RATIO: Float = 0f
+
+    private val DARK_BACKGROUND_PALETTE = ArchivalSignatureInkPalette(
+        isDarkBackground = true,
+        textColorRgb = DARK_BG_TEXT_RGB,
+        textAlpha = DARK_BG_TEXT_ALPHA,
+        textColorArgb = withAlphaRgb(DARK_BG_TEXT_RGB, DARK_BG_TEXT_ALPHA),
+        shadowColorRgb = DARK_BG_SHADOW_RGB,
+        shadowAlpha = DARK_BG_SHADOW_ALPHA,
+        shadowColorArgb = withAlphaRgb(DARK_BG_SHADOW_RGB, DARK_BG_SHADOW_ALPHA),
+        shadowRadiusRatio = DARK_BG_SHADOW_RADIUS_RATIO,
+        shadowDyRatio = DARK_BG_SHADOW_DY_RATIO,
+    )
+
+    private val LIGHT_BACKGROUND_PALETTE = ArchivalSignatureInkPalette(
+        isDarkBackground = false,
+        textColorRgb = LIGHT_BG_TEXT_RGB,
+        textAlpha = LIGHT_BG_TEXT_ALPHA,
+        textColorArgb = withAlphaRgb(LIGHT_BG_TEXT_RGB, LIGHT_BG_TEXT_ALPHA),
+        shadowColorRgb = LIGHT_BG_SHADOW_RGB,
+        shadowAlpha = LIGHT_BG_SHADOW_ALPHA,
+        shadowColorArgb = withAlphaRgb(LIGHT_BG_SHADOW_RGB, LIGHT_BG_SHADOW_ALPHA),
+        shadowRadiusRatio = LIGHT_BG_SHADOW_RADIUS_RATIO,
+        shadowDyRatio = LIGHT_BG_SHADOW_DY_RATIO,
+    )
+
+    /** 仅当手账文档包含真实用户二创内容时返回 `true`。 */
+    fun shouldRenderSignature(
+        hasStrokes: Boolean,
+        hasStickers: Boolean,
+        hasTextNotes: Boolean,
+    ): Boolean = hasStrokes || hasStickers || hasTextNotes
+
+    /** 计算右下角留白边距：`minDim * 0.036f`。 */
+    fun computeMarginPx(minDimPx: Float): Float {
+        val safeMinDim = if (minDimPx.isFinite() && minDimPx > 0f) minDimPx else 360f
+        return safeMinDim * MARGIN_RATIO
+    }
+
+    /** 计算手写签名字号：`(minDim * 0.026f).coerceIn(22f, 44f)`。 */
+    fun computeTextSizePx(minDimPx: Float): Float {
+        val safeMinDim = if (minDimPx.isFinite() && minDimPx > 0f) minDimPx else 360f
+        return (safeMinDim * TEXT_SIZE_RATIO).coerceIn(MIN_TEXT_SIZE_PX, MAX_TEXT_SIZE_PX)
+    }
+
+    /**
+     * 基于 Rec.709（`0.2126 * R + 0.7152 * G + 0.0722 * B`）计算采样区域的平均相对亮度 `[0f, 1f]`。
+     * 空数组安全兜底返回 `0.5f`。
+     */
+    fun computePatchRelativeLuminance(argbSamples: IntArray): Float {
+        if (argbSamples.isEmpty()) return DEFAULT_FALLBACK_LUMINANCE
+        var totalLuminance = 0.0
+        for (argb in argbSamples) {
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            totalLuminance += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        }
+        return (totalLuminance / argbSamples.size).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** 按底图区域相对亮度解析双态自适应墨色与微影规格（`< 0.52f` 暗底 vs `>= 0.52f` 亮底）。 */
+    fun resolveSignatureInkPalette(backgroundLuminance: Float): ArchivalSignatureInkPalette {
+        val safeLuminance = if (backgroundLuminance.isFinite()) {
+            backgroundLuminance.coerceIn(0f, 1f)
+        } else {
+            DEFAULT_FALLBACK_LUMINANCE
+        }
+        return if (safeLuminance < LUMINANCE_THRESHOLD) {
+            DARK_BACKGROUND_PALETTE
+        } else {
+            LIGHT_BACKGROUND_PALETTE
+        }
+    }
+
+    /**
+     * 在给定像素矩形区域内生成 5×3（15 点）均匀网格采样像素坐标，并严格 clamp 至 `[0, width-1]` / `[0, height-1]`。
+     */
+    fun computeSampleGridPoints(
+        leftPx: Float,
+        topPx: Float,
+        rightPx: Float,
+        bottomPx: Float,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+    ): List<Pair<Int, Int>> {
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) return emptyList()
+        val maxX = bitmapWidth - 1
+        val maxY = bitmapHeight - 1
+        val safeLeft = (if (leftPx.isFinite()) leftPx else 0f).coerceIn(0f, maxX.toFloat())
+        val safeRight = (if (rightPx.isFinite()) rightPx else maxX.toFloat()).coerceIn(safeLeft, maxX.toFloat())
+        val safeTop = (if (topPx.isFinite()) topPx else 0f).coerceIn(0f, maxY.toFloat())
+        val safeBottom = (if (bottomPx.isFinite()) bottomPx else maxY.toFloat()).coerceIn(safeTop, maxY.toFloat())
+
+        val points = ArrayList<Pair<Int, Int>>(SAMPLE_GRID_COLS * SAMPLE_GRID_ROWS)
+        for (row in 0 until SAMPLE_GRID_ROWS) {
+            val fy = (row + 0.5f) / SAMPLE_GRID_ROWS.toFloat()
+            val py = (safeTop + (safeBottom - safeTop) * fy).roundToInt().coerceIn(0, maxY)
+            for (col in 0 until SAMPLE_GRID_COLS) {
+                val fx = (col + 0.5f) / SAMPLE_GRID_COLS.toFloat()
+                val px = (safeLeft + (safeRight - safeLeft) * fx).roundToInt().coerceIn(0, maxX)
+                points.add(px to py)
+            }
+        }
+        return points
+    }
+
+    /** 将像素包围盒转换为 `[0f, 1f]` 归一化 AABB。 */
+    fun toNormalizedAabb(
+        leftPx: Float,
+        topPx: Float,
+        rightPx: Float,
+        bottomPx: Float,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+    ): NormalizedAabb {
+        val safeW = if (canvasWidthPx.isFinite() && canvasWidthPx > 0f) canvasWidthPx else 1f
+        val safeH = if (canvasHeightPx.isFinite() && canvasHeightPx > 0f) canvasHeightPx else 1f
+        val l = (if (leftPx.isFinite()) leftPx / safeW else 0f).coerceIn(0f, 1f)
+        val t = (if (topPx.isFinite()) topPx / safeH else 0f).coerceIn(0f, 1f)
+        val r = (if (rightPx.isFinite()) rightPx / safeW else l).coerceIn(l, 1f)
+        val b = (if (bottomPx.isFinite()) bottomPx / safeH else t).coerceIn(t, 1f)
+        return NormalizedAabb(left = l, top = t, right = r, bottom = b)
+    }
+
+    /** 估算单枚贴纸（含旋转角度）的归一化 AABB。 */
+    fun estimateStickerNormalizedAabb(
+        sticker: JournalStickerItem,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        minDimPx: Float,
+    ): NormalizedAabb {
+        val safeW = if (canvasWidthPx.isFinite() && canvasWidthPx > 0f) canvasWidthPx else 1f
+        val safeH = if (canvasHeightPx.isFinite() && canvasHeightPx > 0f) canvasHeightPx else 1f
+        val (wPx, hPx) = PaperJournalStickerAndExportContract.computeStickerSizePx(
+            kind = sticker.kind,
+            canvasMinDimensionPx = minDimPx,
+            scale = sticker.scale,
+        )
+        val (rotW, rotH) = computeRotatedExtentPx(wPx, hPx, sticker.rotationDeg)
+        val cx = PaperJournalContract.sanitizeNormalizedCoord(sticker.x)
+        val cy = PaperJournalContract.sanitizeNormalizedCoord(sticker.y)
+        val halfNormW = (rotW * 0.5f) / safeW
+        val halfNormH = (rotH * 0.5f) / safeH
+        return NormalizedAabb(
+            left = (cx - halfNormW).coerceIn(0f, 1f),
+            top = (cy - halfNormH).coerceIn(0f, 1f),
+            right = (cx + halfNormW).coerceIn(0f, 1f),
+            bottom = (cy + halfNormH).coerceIn(0f, 1f),
+        )
+    }
+
+    /** 估算单条文字便签（含底托内边距与旋转角度）的归一化 AABB。 */
+    fun estimateTextNoteNormalizedAabb(
+        note: JournalTextNoteItem,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        minDimPx: Float,
+    ): NormalizedAabb {
+        val safeW = if (canvasWidthPx.isFinite() && canvasWidthPx > 0f) canvasWidthPx else 1f
+        val safeH = if (canvasHeightPx.isFinite() && canvasHeightPx > 0f) canvasHeightPx else 1f
+        val fontSizePx = PaperJournalStickerAndExportContract.computeTextNoteFontSizePx(
+            canvasMinDimensionPx = minDimPx,
+            scale = note.scale,
+        )
+        val maxLayoutWidth = (safeW * 0.74f).coerceAtLeast(120f)
+        val rawLines = note.text.split('\n')
+        var maxLineWidthPx = fontSizePx
+        var totalVisualLines = 0
+        for (line in rawLines) {
+            var lineWidth = 0f
+            for (ch in line) {
+                lineWidth += if (ch.code <= 0x7F) fontSizePx * 0.62f else fontSizePx * 1.0f
+            }
+            val wrappedLines = max(1, ceil(lineWidth / maxLayoutWidth).toInt())
+            totalVisualLines += wrappedLines
+            val clampedLineW = min(lineWidth, maxLayoutWidth)
+            if (clampedLineW > maxLineWidthPx) {
+                maxLineWidthPx = clampedLineW
+            }
+        }
+        val contentW = maxLineWidthPx.coerceAtLeast(fontSizePx)
+        val contentH = (max(1, totalVisualLines) * fontSizePx * 1.24f).coerceAtLeast(fontSizePx)
+        val pillW = contentW + fontSizePx * 0.44f * 2f
+        val pillH = contentH + fontSizePx * 0.28f * 2f
+        val (rotW, rotH) = computeRotatedExtentPx(pillW, pillH, note.rotationDeg)
+        val cx = PaperJournalContract.sanitizeNormalizedCoord(note.x)
+        val cy = PaperJournalContract.sanitizeNormalizedCoord(note.y)
+        val halfNormW = (rotW * 0.5f) / safeW
+        val halfNormH = (rotH * 0.5f) / safeH
+        return NormalizedAabb(
+            left = (cx - halfNormW).coerceIn(0f, 1f),
+            top = (cy - halfNormH).coerceIn(0f, 1f),
+            right = (cx + halfNormW).coerceIn(0f, 1f),
+            bottom = (cy + halfNormH).coerceIn(0f, 1f),
+        )
+    }
+
+    /**
+     * 归一化 AABB 防碰撞退让判定：
+     * 将签名包围盒外扩 [collisionBuffer]（默认 `0.015f`）呼吸缓冲，若任一用户贴纸或有效文字便签
+     * 与扩边后的签名区域相交，则返回 `true`（静默退让、不绘制签名）。
+     */
+    fun shouldYieldForUserArtwork(
+        signatureBoxNormalized: NormalizedAabb,
+        stickers: List<JournalStickerItem>,
+        textNotes: List<JournalTextNoteItem>,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        minDimPx: Float,
+        collisionBuffer: Float = COLLISION_BUFFER,
+    ): Boolean {
+        val guardedSignatureBox = signatureBoxNormalized.expanded(collisionBuffer)
+        for (sticker in stickers) {
+            val stickerBox = estimateStickerNormalizedAabb(
+                sticker = sticker,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                minDimPx = minDimPx,
+            )
+            if (guardedSignatureBox.intersects(stickerBox)) {
+                return true
+            }
+        }
+        for (note in textNotes) {
+            if (note.text.isBlank()) continue
+            val noteBox = estimateTextNoteNormalizedAabb(
+                note = note,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                minDimPx = minDimPx,
+            )
+            if (guardedSignatureBox.intersects(noteBox)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun computeRotatedExtentPx(widthPx: Float, heightPx: Float, rotationDeg: Float): Pair<Float, Float> {
+        val safeDeg = if (rotationDeg.isFinite()) rotationDeg else 0f
+        val rad = safeDeg.toDouble() * PI / 180.0
+        val absCos = abs(cos(rad)).toFloat()
+        val absSin = abs(sin(rad)).toFloat()
+        val rotW = widthPx * absCos + heightPx * absSin
+        val rotH = widthPx * absSin + heightPx * absCos
+        return rotW to rotH
+    }
+
+    private fun withAlphaRgb(rgb: Int, alphaFraction: Float): Int {
+        val a = (alphaFraction.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        return (rgb and 0x00FFFFFF) or (a shl 24)
     }
 }
