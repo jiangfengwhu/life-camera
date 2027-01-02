@@ -34,8 +34,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * 3:4 双面明信片晒图成片双风格定义：
@@ -45,6 +52,201 @@ import kotlin.math.roundToInt
 enum class ShareCardStyle(val displayLabel: String) {
     WARM_COTTON("暖棉纸"),
     DARKROOM_VINYL("暗房黑胶"),
+}
+
+/**
+ * 3:4 晒图卡微缩复古波浪邮戳油墨色板与透明度契约（纯 Kotlin 值模型，零 Android 依赖）。
+ */
+data class EditorialPostmarkInkStyle(
+    val rgbHex: String,
+    val baseColorArgb: Int,
+    val alpha: Float,
+    val inkArgb: Int,
+)
+
+/**
+ * 3:4 晒图卡微缩复古波浪邮戳安全锚点与外接框几何快照（纯 Kotlin 值模型，供渲染与单测共用验证零重叠）。
+ */
+data class EditorialPostmarkLayout(
+    val ringCenterX: Float,
+    val ringCenterY: Float,
+    val outerRadiusPx: Float,
+    val innerRadiusPx: Float,
+    val waveStartX: Float,
+    val waveEndX: Float,
+    val rotationDegrees: Float,
+    val boundsLeft: Float,
+    val boundsTop: Float,
+    val boundsRight: Float,
+    val boundsBottom: Float,
+    val maxEyebrowRightX: Float,
+)
+
+/**
+ * Round 51 3:4 晒图卡「微缩复古波浪邮戳」纯数学/规格契约（零 Android 运行时依赖，100% JVM 可单测）：
+ * - 与明信片背面邮戳同源，压印于 3:4 晒图卡下半部刊物区右上方（紧邻 `NO.01` 编号左侧并保留充裕呼吸边距）；
+ * - 构图：外双细圆环（含轻微复古断墨呼吸感）+ 内嵌等宽字样 `XIANGSU` 与拍摄年月（如 `2027.01`）+ 右侧 3 条轻盈波浪邮戳细线；
+ * - 倾角固定 `-8°`，油墨透明度严格克制在 `0.16f..0.20f`（暖棉纸 `#3C3026` / 暗房黑胶 `#DFD0BC`）；
+ * - 保证与 `NO.01` 编号、日期/地点眉标、分割线、手写故事正文、底部 1px 细线、微缩磁带条及落款严格零重叠。
+ */
+object EditorialPostmarkSpec {
+
+    /** 邮戳圆心上行品牌等宽字样（与背面邮戳同源）。 */
+    const val BRAND_LABEL: String = "XIANGSU"
+
+    /** 时间戳缺失或非法时的安全兜底文案（7 字符与 `yyyy.MM` 等宽，绝不崩溃）。 */
+    const val FALLBACK_YEAR_MONTH: String = "ARCHIVE"
+
+    /** 手盖印章微倾角（度，逆时针 8°）。 */
+    const val ROTATION_DEGREES: Float = -8f
+
+    /** 油墨克制透明度安全下界。 */
+    const val MIN_INK_ALPHA: Float = 0.16f
+
+    /** 油墨克制透明度安全上界。 */
+    const val MAX_INK_ALPHA: Float = 0.20f
+
+    /** 暖棉纸皮肤油墨透明度（严格落于 `0.16f..0.20f`）。 */
+    const val WARM_COTTON_INK_ALPHA: Float = 0.18f
+
+    /** 暗房黑胶皮肤油墨透明度（严格落于 `0.16f..0.20f`）。 */
+    const val DARKROOM_VINYL_INK_ALPHA: Float = 0.18f
+
+    /** 暖棉纸皮肤暖炭棕油墨十六进制色值。 */
+    const val WARM_COTTON_INK_HEX: String = "#3C3026"
+
+    /** 暗房黑胶皮肤暖金米灰油墨十六进制色值。 */
+    const val DARKROOM_VINYL_INK_HEX: String = "#DFD0BC"
+
+    /** 标准外环半径（1080×1440 画布 px）。 */
+    const val OUTER_RING_RADIUS_PX: Float = 31f
+
+    /** 标准内环半径（1080×1440 画布 px）。 */
+    const val INNER_RING_RADIUS_PX: Float = 25.5f
+
+    /** 右侧轻盈波浪邮戳细线条数。 */
+    const val WAVE_COUNT: Int = 3
+
+    /** 波浪线起点与外环右缘间距（px）。 */
+    const val WAVE_GAP_FROM_RING_PX: Float = 5f
+
+    /** 波浪线水平延伸长度（px）。 */
+    const val WAVE_LENGTH_PX: Float = 38f
+
+    /** 相邻波浪线纵向间距（px）。 */
+    const val WAVE_VERTICAL_SPACING_PX: Float = 9.5f
+
+    /** 波浪线单峰振幅（px）。 */
+    const val WAVE_AMPLITUDE_PX: Float = 2.6f
+
+    /** 邮戳右外接边界与右侧 `NO.01` 编号左缘的安全呼吸边距（px）。 */
+    const val MARGIN_TO_INDEX_PX: Float = 24f
+
+    /** 邮戳左外接边界与左侧日期/地点眉标的安全呼吸边距（px）。 */
+    const val MARGIN_TO_EYEBROW_PX: Float = 24f
+
+    /**
+     * 解析双皮肤对应的邮戳油墨样式（暖棉纸 `#3C3026` / 暗房黑胶 `#DFD0BC`，透明度夹紧在 `0.16f..0.20f`）。
+     */
+    fun resolveInkStyle(style: ShareCardStyle): EditorialPostmarkInkStyle {
+        val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
+        val rgbHex = if (isDarkroom) DARKROOM_VINYL_INK_HEX else WARM_COTTON_INK_HEX
+        val alpha = (if (isDarkroom) DARKROOM_VINYL_INK_ALPHA else WARM_COTTON_INK_ALPHA)
+            .coerceIn(MIN_INK_ALPHA, MAX_INK_ALPHA)
+        val r = if (isDarkroom) 0xDF else 0x3C
+        val g = if (isDarkroom) 0xD0 else 0x30
+        val b = if (isDarkroom) 0xBC else 0x26
+        val alphaByte = (255f * alpha).roundToInt().coerceIn(0, 255)
+        val baseColorArgb = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        val inkArgb = (alphaByte shl 24) or (r shl 16) or (g shl 8) or b
+        return EditorialPostmarkInkStyle(
+            rgbHex = rgbHex,
+            baseColorArgb = baseColorArgb,
+            alpha = alpha,
+            inkArgb = inkArgb,
+        )
+    }
+
+    /**
+     * 将记录时间戳格式化为邮戳内嵌等宽年月（如 `2027.01`）；
+     * 当时间戳 `<= 0L`、溢出或异常时安全兜底返回 [FALLBACK_YEAR_MONTH]（`"ARCHIVE"`），绝不崩溃。
+     */
+    fun formatPostmarkYearMonth(
+        timestampMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        if (timestampMillis <= 0L) return FALLBACK_YEAR_MONTH
+        return runCatching {
+            val calendar = Calendar.getInstance(timeZone, Locale.US).apply {
+                timeInMillis = timestampMillis
+            }
+            val year = calendar.get(Calendar.YEAR)
+            val month = calendar.get(Calendar.MONTH) + 1
+            if (year !in 1970..9999 || month !in 1..12) {
+                FALLBACK_YEAR_MONTH
+            } else {
+                String.format(Locale.US, "%04d.%02d", year, month)
+            }
+        }.getOrDefault(FALLBACK_YEAR_MONTH)
+    }
+
+    /**
+     * 计算微缩复古波浪邮戳在 3:4 晒图卡下半部刊物区右上角的安全锚点与旋转外接框：
+     * - 水平方向锚定于 `NO.01` 编号左侧并保留 [MARGIN_TO_INDEX_PX]（24px）呼吸边距；
+     * - 纵向方向居中于 [dividerY] 与 [contentBelowTopY]（有故事时为故事顶缘，无故事时为底栏细线）之间；
+     * - 同时回传 [EditorialPostmarkLayout.maxEyebrowRightX] 以约束左侧日期/地点眉标最大宽度，保证全元素零重叠。
+     */
+    fun computeAnchorLayout(
+        editorialLeft: Float,
+        editorialRight: Float,
+        dividerY: Float,
+        contentBelowTopY: Float,
+        indexLabelWidthPx: Float,
+    ): EditorialPostmarkLayout {
+        val safeIndexWidth = if (indexLabelWidthPx.isFinite()) indexLabelWidthPx.coerceAtLeast(48f) else 78f
+        val indexLeftX = (editorialRight - safeIndexWidth).coerceAtLeast(editorialLeft + 240f)
+
+        val bandHeight = (contentBelowTopY - dividerY).coerceAtLeast(64f)
+        val outerRadius = ((bandHeight - 16f) * 0.5f).coerceIn(22f, OUTER_RING_RADIUS_PX)
+        val scale = outerRadius / OUTER_RING_RADIUS_PX
+        val innerRadius = INNER_RING_RADIUS_PX * scale
+        val waveGap = WAVE_GAP_FROM_RING_PX * scale
+        val waveLength = WAVE_LENGTH_PX * scale
+
+        val localRight = outerRadius + waveGap + waveLength
+        val waveHalfHeight = (WAVE_VERTICAL_SPACING_PX + WAVE_AMPLITUDE_PX) * scale
+
+        val rad = Math.toRadians(ROTATION_DEGREES.toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = abs(sin(rad)).toFloat()
+
+        val rotatedRightExtent = max(outerRadius, localRight * cosA + waveHalfHeight * sinA)
+        val rotatedLeftExtent = outerRadius
+        val rotatedVertExtent = max(outerRadius, localRight * sinA + waveHalfHeight * cosA)
+
+        val boundsRight = indexLeftX - MARGIN_TO_INDEX_PX
+        val ringCenterX = boundsRight - rotatedRightExtent
+        val boundsLeft = ringCenterX - rotatedLeftExtent
+        val ringCenterY = (dividerY + contentBelowTopY) * 0.5f
+        val boundsTop = ringCenterY - rotatedVertExtent
+        val boundsBottom = ringCenterY + rotatedVertExtent
+        val maxEyebrowRightX = (boundsLeft - MARGIN_TO_EYEBROW_PX).coerceAtLeast(editorialLeft + 120f)
+
+        return EditorialPostmarkLayout(
+            ringCenterX = ringCenterX,
+            ringCenterY = ringCenterY,
+            outerRadiusPx = outerRadius,
+            innerRadiusPx = innerRadius,
+            waveStartX = ringCenterX + outerRadius + waveGap,
+            waveEndX = ringCenterX + outerRadius + waveGap + waveLength,
+            rotationDegrees = ROTATION_DEGREES,
+            boundsLeft = boundsLeft,
+            boundsTop = boundsTop,
+            boundsRight = boundsRight,
+            boundsBottom = boundsBottom,
+            maxEyebrowRightX = maxEyebrowRightX,
+        )
+    }
 }
 
 /**
@@ -1095,7 +1297,26 @@ object EditorialShareCardRenderer {
             letterSpacing = 0.08f
             textAlign = Paint.Align.RIGHT
         }
-        val indexReservedWidth = indexPaint.measureText(indexLabel) + 24f
+        val indexLabelWidth = indexPaint.measureText(indexLabel)
+        val postmarkContentBelowTopY = if (verticalMetrics.isStoryless) {
+            verticalMetrics.footerRuleY
+        } else {
+            cursorY + 44f
+        }
+        val postmarkLayout = EditorialPostmarkSpec.computeAnchorLayout(
+            editorialLeft = editorialLeft,
+            editorialRight = editorialRight,
+            dividerY = dividerY,
+            contentBelowTopY = postmarkContentBelowTopY,
+            indexLabelWidthPx = indexLabelWidth,
+        )
+        drawEditorialMiniPostmark(
+            canvas = canvas,
+            layout = postmarkLayout,
+            style = style,
+            timestampMillis = timestampMillis,
+            monoTypeface = monoTypeface,
+        )
         canvas.drawText(indexLabel, editorialRight, cursorY, indexPaint)
 
         if (eyebrowText.isNotEmpty()) {
@@ -1106,7 +1327,7 @@ object EditorialShareCardRenderer {
                 fontFeatureSettings = "tnum"
                 letterSpacing = 0.06f
             }
-            val availableEyebrowWidth = (editorialWidth - indexReservedWidth).coerceAtLeast(120f)
+            val availableEyebrowWidth = (postmarkLayout.maxEyebrowRightX - editorialLeft).coerceAtLeast(120f)
             val ellipsizedEyebrow = TextUtils.ellipsize(
                 eyebrowText,
                 eyebrowPaint,
@@ -1570,6 +1791,167 @@ object EditorialShareCardRenderer {
                 darkroomTopHighlightPaint,
             )
         }
+    }
+
+    /**
+     * 在 3:4 晒图卡下半部刊物区右上角（紧邻 `NO.01` 编号处）压印微缩复古环形波浪邮戳（Round 51）：
+     * - 全程基于离屏 `android.graphics.Canvas` 矢量绘制，零新增 PBR 贴图与 Compose `Canvas`；
+     * - 外双细圆环带轻微复古断墨呼吸缺口，圆心内嵌等宽 `XIANGSU` 与拍摄年月（如 `2027.01`），右侧延伸 3 条轻盈波浪细线；
+     * - 整体逆时针微倾 `-8°`，油墨透明度严格克制在 `0.16f..0.20f`，暖棉纸 `#3C3026`、暗房黑胶 `#DFD0BC`。
+     */
+    private fun drawEditorialMiniPostmark(
+        canvas: Canvas,
+        layout: EditorialPostmarkLayout,
+        style: ShareCardStyle,
+        timestampMillis: Long,
+        monoTypeface: Typeface,
+    ) {
+        val inkStyle = EditorialPostmarkSpec.resolveInkStyle(style)
+        val yearMonth = EditorialPostmarkSpec.formatPostmarkYearMonth(timestampMillis)
+        val scale = (layout.outerRadiusPx / EditorialPostmarkSpec.OUTER_RING_RADIUS_PX).coerceAtLeast(0.5f)
+        val cx = layout.ringCenterX
+        val cy = layout.ringCenterY
+        val baseR = Color.red(inkStyle.baseColorArgb)
+        val baseG = Color.green(inkStyle.baseColorArgb)
+        val baseB = Color.blue(inkStyle.baseColorArgb)
+
+        fun scaledInkColor(multiplier: Float): Int {
+            val a = (255f * inkStyle.alpha * multiplier).roundToInt().coerceIn(0, 255)
+            return Color.argb(a, baseR, baseG, baseB)
+        }
+
+        canvas.save()
+        canvas.rotate(layout.rotationDegrees, cx, cy)
+
+        // 1. 外细圆环（3 段微断墨圆弧，营造实体棉纸手盖印章的自然断墨呼吸感）
+        val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.65f * scale
+            strokeCap = Paint.Cap.ROUND
+            color = inkStyle.inkArgb
+        }
+        val outerOval = RectF(
+            cx - layout.outerRadiusPx,
+            cy - layout.outerRadiusPx,
+            cx + layout.outerRadiusPx,
+            cy + layout.outerRadiusPx,
+        )
+        canvas.drawArc(outerOval, -15f, 112f, false, outerRingPaint)
+        canvas.drawArc(outerOval, 105f, 122f, false, outerRingPaint)
+        canvas.drawArc(outerOval, 235f, 103f, false, outerRingPaint)
+
+        // 2. 内细圆环（2 段轻柔微断墨圆弧，层级略轻于外环）
+        val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.05f * scale
+            strokeCap = Paint.Cap.ROUND
+            color = scaledInkColor(0.86f)
+        }
+        val innerOval = RectF(
+            cx - layout.innerRadiusPx,
+            cy - layout.innerRadiusPx,
+            cx + layout.innerRadiusPx,
+            cy + layout.innerRadiusPx,
+        )
+        canvas.drawArc(innerOval, 22f, 166f, false, innerRingPaint)
+        canvas.drawArc(innerOval, 198f, 174f, false, innerRingPaint)
+
+        // 3. 邮戳圆心极克制等宽字样：上行 XIANGSU + 极细水平短分界线 + 下行拍摄年月（如 2027.01）
+        val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = scaledInkColor(1.0f)
+            textSize = 9.0f * scale
+            typeface = monoTypeface
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(EditorialPostmarkSpec.BRAND_LABEL, cx, cy - 3.6f * scale, brandPaint)
+
+        val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 0.8f * scale
+            strokeCap = Paint.Cap.ROUND
+            color = scaledInkColor(0.72f)
+        }
+        val ruleHalfWidth = 15.5f * scale
+        canvas.drawLine(cx - ruleHalfWidth, cy + 0.6f * scale, cx + ruleHalfWidth, cy + 0.6f * scale, rulePaint)
+
+        val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = scaledInkColor(0.95f)
+            textSize = 8.6f * scale
+            typeface = monoTypeface
+            fontFeatureSettings = "tnum"
+            letterSpacing = 0.05f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(yearMonth, cx, cy + 10.6f * scale, datePaint)
+
+        // 圆心上下微缩邮戳定位圆点
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.FILL
+            color = scaledInkColor(0.78f)
+        }
+        val dotOffsetY = 17.5f * scale
+        val dotRadius = 1.0f * scale
+        canvas.drawCircle(cx, cy - dotOffsetY, dotRadius, dotPaint)
+        canvas.drawCircle(cx, cy + dotOffsetY, dotRadius, dotPaint)
+
+        // 4. 右侧 3 条轻盈复古波浪邮戳细线（双周期平滑三次贝塞尔正弦波，上下两线略短收尾更灵动）
+        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.35f * scale
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = scaledInkColor(0.92f)
+        }
+        val waveSpacing = EditorialPostmarkSpec.WAVE_VERTICAL_SPACING_PX * scale
+        val waveAmp = EditorialPostmarkSpec.WAVE_AMPLITUDE_PX * scale
+        val baseWaveLen = (layout.waveEndX - layout.waveStartX).coerceAtLeast(16f)
+        for (lineIdx in 0 until EditorialPostmarkSpec.WAVE_COUNT) {
+            val offsetIdx = lineIdx - 1 // -1, 0, +1
+            val yBase = cy + offsetIdx * waveSpacing
+            val startX = layout.waveStartX + if (offsetIdx == 0) 0f else 1.5f * scale
+            val waveLen = if (offsetIdx == 0) baseWaveLen else (baseWaveLen - 3.5f * scale).coerceAtLeast(12f)
+            val halfCycle = waveLen * 0.25f
+
+            val wavePath = Path().apply {
+                moveTo(startX, yBase)
+                cubicTo(
+                    startX + halfCycle * 0.45f,
+                    yBase - waveAmp,
+                    startX + halfCycle * 0.55f,
+                    yBase - waveAmp,
+                    startX + halfCycle,
+                    yBase,
+                )
+                cubicTo(
+                    startX + halfCycle * 1.45f,
+                    yBase + waveAmp,
+                    startX + halfCycle * 1.55f,
+                    yBase + waveAmp,
+                    startX + halfCycle * 2f,
+                    yBase,
+                )
+                cubicTo(
+                    startX + halfCycle * 2.45f,
+                    yBase - waveAmp,
+                    startX + halfCycle * 2.55f,
+                    yBase - waveAmp,
+                    startX + halfCycle * 3f,
+                    yBase,
+                )
+                cubicTo(
+                    startX + halfCycle * 3.45f,
+                    yBase + waveAmp,
+                    startX + halfCycle * 3.55f,
+                    yBase + waveAmp,
+                    startX + waveLen,
+                    yBase,
+                )
+            }
+            canvas.drawPath(wavePath, wavePaint)
+        }
+
+        canvas.restore()
     }
 
     private fun drawEditorialShareCard(
