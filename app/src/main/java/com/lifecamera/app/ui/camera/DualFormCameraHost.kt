@@ -111,9 +111,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -217,6 +220,9 @@ private fun PicoModeTabItem(
             color = if (isSelected) selectedInk else unselectedInk,
             fontSize = 11.5.sp,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -2553,6 +2559,9 @@ fun DualFormCameraHost(
                                 fontFamily = LifeFonts.TechMono,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 20.sp,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -3994,7 +4003,10 @@ fun DualFormCameraHost(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 10.sp,
                                 letterSpacing = 0.5.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -4323,45 +4335,196 @@ private fun findHostActivity(context: Context): Activity? {
 }
 
 /**
- * 相机权限拒授/永久拒授或镜头暂不可用时的纯黑画廊级优雅引导卡：
- * - 纯黑 `#010102` 底色 + `0.5.dp` 冷金属描边，零 `fadeIn`/`fadeOut`/`Crossfade`；
+ * 相机兜底卡编辑部校样三态枚举（纯 Kotlin，零 Android 依赖）：
+ * - [DENIED]：首次或普通拒授相机权限；
+ * - [PERMANENTLY_DENIED]：永久拒授相机权限，需跳转系统应用设置；
+ * - [UNAVAILABLE]：已获授权但镜头暂不可用，引导从相册挑选。
+ */
+internal enum class CameraFallbackEditorialState {
+    DENIED,
+    PERMANENTLY_DENIED,
+    UNAVAILABLE,
+}
+
+/**
+ * 相机兜底卡（[SharedViewfinderFallback]）暗房暖黑曜石三段式编辑部校样纯 Kotlin 契约（零 Android 依赖）：
+ * - 清零冷蓝灰暗夜孤岛，统一至暖黑曜石暗房外底 `#161310` 与卡面 `#1E1A16`；
+ * - 所有主/次按钮及正文字色均严格满足 WCAG AA（`>= 4.5:1`）；
+ * - 顶眉标启用 `TechMono` + `tnum` + `includeFontPadding = false`，极细刊物分隔线以纯 `Box` 绘制（零新增 Compose 画布）。
+ */
+internal object CameraFallbackEditorialSpec {
+    const val OUTER_BACKGROUND_ARGB: Int = 0xFF161310.toInt()
+    const val CARD_SURFACE_ARGB: Int = 0xFF1E1A16.toInt()
+    const val CARD_CORNER_RADIUS_DP: Float = 16f
+    const val MICRO_BEVEL_WIDTH_DP: Float = 0.6f
+
+    const val CARD_BEVEL_TOP_ARGB: Int = 0xFFF3E9DC.toInt()
+    const val CARD_BEVEL_TOP_ALPHA: Float = 0.22f
+    const val CARD_BEVEL_BOTTOM_ARGB: Int = 0xFF0A0806.toInt()
+    const val CARD_BEVEL_BOTTOM_ALPHA: Float = 0.56f
+
+    const val EYEBROW_DENIED: String = "CAMERA ACCESS · REQUIRED"
+    const val EYEBROW_PERMANENTLY_DENIED: String = "CAMERA ACCESS · SETTINGS"
+    const val EYEBROW_UNAVAILABLE: String = "OPTICAL BAY · UNAVAILABLE"
+
+    const val EYEBROW_COLOR_ARGB: Int = 0xFFCBBBA4.toInt()
+    const val EYEBROW_FONT_SIZE_SP: Float = 9f
+    const val EYEBROW_LETTER_SPACING_SP: Float = 1.8f
+    const val EYEBROW_FONT_FEATURE_SETTINGS: String = "tnum"
+    const val EYEBROW_MAX_LINES: Int = 1
+
+    const val DIVIDER_WIDTH_DP: Float = 28f
+    const val DIVIDER_HEIGHT_DP: Float = 0.5f
+    const val DIVIDER_VERTICAL_GAP_DP: Float = 8f
+    const val DIVIDER_COLOR_ARGB: Int = 0xFFDFD0BC.toInt()
+    const val DIVIDER_ALPHA: Float = 0.18f
+
+    const val TITLE_COLOR_ARGB: Int = 0xFFF5ECE0.toInt()
+    const val TITLE_FONT_SIZE_SP: Float = 14.5f
+    const val TITLE_LETTER_SPACING_SP: Float = 0.6f
+    const val TITLE_MAX_LINES: Int = 2
+
+    const val BODY_COLOR_ARGB: Int = 0xFFC4B5A2.toInt()
+    const val BODY_FONT_SIZE_SP: Float = 11.5f
+    const val BODY_LINE_HEIGHT_SP: Float = 17f
+    const val BODY_MAX_LINES: Int = 3
+
+    const val PRIMARY_CTA_BG_ARGB: Int = 0xFFF5ECE0.toInt()
+    const val PRIMARY_CTA_TEXT_ARGB: Int = 0xFF1C1612.toInt()
+    const val PRIMARY_CTA_BEVEL_TOP_ARGB: Int = 0xFFFFFFFF.toInt()
+    const val PRIMARY_CTA_BEVEL_TOP_ALPHA: Float = 0.68f
+    const val PRIMARY_CTA_BEVEL_BOTTOM_ARGB: Int = 0xFF1C1612.toInt()
+    const val PRIMARY_CTA_BEVEL_BOTTOM_ALPHA: Float = 0.24f
+    const val PRIMARY_CTA_FONT_SIZE_SP: Float = 11.5f
+    const val PRIMARY_CTA_LETTER_SPACING_SP: Float = 0.2f
+
+    const val SECONDARY_CTA_BG_ARGB: Int = 0xFF26201B.toInt()
+    const val SECONDARY_CTA_TEXT_ARGB: Int = 0xFFE7DCD0.toInt()
+    const val SECONDARY_CTA_BEVEL_TOP_ARGB: Int = 0xFFF3E9DC.toInt()
+    const val SECONDARY_CTA_BEVEL_TOP_ALPHA: Float = 0.24f
+    const val SECONDARY_CTA_BEVEL_BOTTOM_ARGB: Int = 0xFF0A0806.toInt()
+    const val SECONDARY_CTA_BEVEL_BOTTOM_ALPHA: Float = 0.56f
+    const val SECONDARY_CTA_FONT_SIZE_SP: Float = 10.5f
+
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val BUTTON_MAX_LINES: Int = 1
+    const val BUTTON_SOFT_WRAP: Boolean = false
+    const val MIN_WCAG_AA_CONTRAST_RATIO: Double = 4.5
+
+    fun resolveState(permissionUiState: PermissionUiState): CameraFallbackEditorialState = when (permissionUiState) {
+        PermissionUiState.GRANTED -> CameraFallbackEditorialState.UNAVAILABLE
+        PermissionUiState.PERMANENTLY_DENIED -> CameraFallbackEditorialState.PERMANENTLY_DENIED
+        PermissionUiState.RATIONALE_NEEDED,
+        PermissionUiState.PARTIAL_VISUAL,
+        -> CameraFallbackEditorialState.DENIED
+    }
+
+    fun eyebrowFor(state: CameraFallbackEditorialState): String = when (state) {
+        CameraFallbackEditorialState.UNAVAILABLE -> EYEBROW_UNAVAILABLE
+        CameraFallbackEditorialState.PERMANENTLY_DENIED -> EYEBROW_PERMANENTLY_DENIED
+        CameraFallbackEditorialState.DENIED -> EYEBROW_DENIED
+    }
+
+    fun eyebrowFor(permissionUiState: PermissionUiState): String =
+        eyebrowFor(resolveState(permissionUiState))
+}
+
+/**
+ * 相机权限拒授/永久拒授或镜头暂不可用时的暗房暖黑曜石三段式编辑部校样兜底卡：
+ * - 暖黑曜石外底 `#161310` + 卡面 `#1E1A16` + `0.6.dp` 垂直线性渐变微倒角，零新增 Compose 画布，零 `fadeIn`/`fadeOut`/`Crossfade`；
  * - 仅在未获相机权限或无可用镜头无法预览时出现，正常取景态绝对零侵入（严守 Pico 零提示文字红线）。
  */
+@Composable
+internal fun SharedViewfinderFallbackForTest(
+    permissionUiState: PermissionUiState,
+    onRequestPermission: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onOpenGallery: () -> Unit = {},
+    onEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onBodyTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onPrimaryCtaTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onSecondaryCtaTextLayout: ((TextLayoutResult) -> Unit)? = null,
+) {
+    SharedViewfinderFallback(
+        permissionUiState = permissionUiState,
+        onRequestPermission = onRequestPermission,
+        onOpenAppSettings = onOpenAppSettings,
+        onOpenGallery = onOpenGallery,
+        onEyebrowTextLayout = onEyebrowTextLayout,
+        onTitleTextLayout = onTitleTextLayout,
+        onBodyTextLayout = onBodyTextLayout,
+        onPrimaryCtaTextLayout = onPrimaryCtaTextLayout,
+        onSecondaryCtaTextLayout = onSecondaryCtaTextLayout,
+    )
+}
+
 @Composable
 private fun SharedViewfinderFallback(
     permissionUiState: PermissionUiState,
     onRequestPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenGallery: () -> Unit,
+    onEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onBodyTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onPrimaryCtaTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onSecondaryCtaTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
-    val isPermanentlyDenied = permissionUiState == PermissionUiState.PERMANENTLY_DENIED
-    val isCameraUnavailable = permissionUiState == PermissionUiState.GRANTED
-    val cardShape = RoundedCornerShape(16.dp)
+    val editorialState = CameraFallbackEditorialSpec.resolveState(permissionUiState)
+    val isPermanentlyDenied = editorialState == CameraFallbackEditorialState.PERMANENTLY_DENIED
+    val isCameraUnavailable = editorialState == CameraFallbackEditorialState.UNAVAILABLE
+    val cardShape = RoundedCornerShape(CameraFallbackEditorialSpec.CARD_CORNER_RADIUS_DP.dp)
     val pillShape = RoundedCornerShape(999.dp)
-    val coldMetalBorder = Color(0xFFE6EAF5).copy(alpha = 0.22f)
     val copy = DualCameraResilienceContract.PermissionRecoveryCopy
 
-    val title = when {
-        isCameraUnavailable -> copy.CAMERA_UNAVAILABLE_TITLE
-        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_TITLE
-        else -> copy.CAMERA_RATIONALE_TITLE
+    val cardMicroBevel = Brush.verticalGradient(
+        colors = listOf(
+            Color(CameraFallbackEditorialSpec.CARD_BEVEL_TOP_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.CARD_BEVEL_TOP_ALPHA),
+            Color(CameraFallbackEditorialSpec.CARD_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.CARD_BEVEL_BOTTOM_ALPHA),
+        ),
+    )
+    val primaryCtaMicroBevel = Brush.verticalGradient(
+        colors = listOf(
+            Color(CameraFallbackEditorialSpec.PRIMARY_CTA_BEVEL_TOP_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.PRIMARY_CTA_BEVEL_TOP_ALPHA),
+            Color(CameraFallbackEditorialSpec.PRIMARY_CTA_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.PRIMARY_CTA_BEVEL_BOTTOM_ALPHA),
+        ),
+    )
+    val secondaryCtaMicroBevel = Brush.verticalGradient(
+        colors = listOf(
+            Color(CameraFallbackEditorialSpec.SECONDARY_CTA_BEVEL_TOP_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.SECONDARY_CTA_BEVEL_TOP_ALPHA),
+            Color(CameraFallbackEditorialSpec.SECONDARY_CTA_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = CameraFallbackEditorialSpec.SECONDARY_CTA_BEVEL_BOTTOM_ALPHA),
+        ),
+    )
+
+    val eyebrow = CameraFallbackEditorialSpec.eyebrowFor(editorialState)
+    val title = when (editorialState) {
+        CameraFallbackEditorialState.UNAVAILABLE -> copy.CAMERA_UNAVAILABLE_TITLE
+        CameraFallbackEditorialState.PERMANENTLY_DENIED -> copy.CAMERA_PERMANENTLY_DENIED_TITLE
+        CameraFallbackEditorialState.DENIED -> copy.CAMERA_RATIONALE_TITLE
     }
-    val body = when {
-        isCameraUnavailable -> copy.CAMERA_UNAVAILABLE_BODY
-        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_BODY
-        else -> copy.CAMERA_RATIONALE_BODY
+    val body = when (editorialState) {
+        CameraFallbackEditorialState.UNAVAILABLE -> copy.CAMERA_UNAVAILABLE_BODY
+        CameraFallbackEditorialState.PERMANENTLY_DENIED -> copy.CAMERA_PERMANENTLY_DENIED_BODY
+        CameraFallbackEditorialState.DENIED -> copy.CAMERA_RATIONALE_BODY
     }
-    val primaryCta = when {
-        isCameraUnavailable -> copy.CAMERA_FALLBACK_GALLERY_CTA
-        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_CTA
-        else -> copy.CAMERA_RATIONALE_CTA
+    val primaryCta = when (editorialState) {
+        CameraFallbackEditorialState.UNAVAILABLE -> copy.CAMERA_FALLBACK_GALLERY_CTA
+        CameraFallbackEditorialState.PERMANENTLY_DENIED -> copy.CAMERA_PERMANENTLY_DENIED_CTA
+        CameraFallbackEditorialState.DENIED -> copy.CAMERA_RATIONALE_CTA
     }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX))
+            .background(Color(CameraFallbackEditorialSpec.OUTER_BACKGROUND_ARGB))
             .padding(12.dp),
     ) {
         Column(
@@ -4370,26 +4533,63 @@ private fun SharedViewfinderFallback(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(cardShape)
-                .background(Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX))
-                .border(DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp, coldMetalBorder, cardShape)
+                .background(Color(CameraFallbackEditorialSpec.CARD_SURFACE_ARGB))
+                .border(CameraFallbackEditorialSpec.MICRO_BEVEL_WIDTH_DP.dp, cardMicroBevel, cardShape)
                 .padding(horizontal = 16.dp, vertical = 18.dp),
         ) {
             Text(
-                text = title,
-                color = Color(0xFFF3F5FA),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                letterSpacing = 0.3.sp,
+                text = eyebrow,
+                color = Color(CameraFallbackEditorialSpec.EYEBROW_COLOR_ARGB),
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = CameraFallbackEditorialSpec.EYEBROW_FONT_SIZE_SP.sp,
+                letterSpacing = CameraFallbackEditorialSpec.EYEBROW_LETTER_SPACING_SP.sp,
                 textAlign = TextAlign.Center,
+                maxLines = CameraFallbackEditorialSpec.EYEBROW_MAX_LINES,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFeatureSettings = CameraFallbackEditorialSpec.EYEBROW_FONT_FEATURE_SETTINGS,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                onTextLayout = { result -> onEyebrowTextLayout?.invoke(result) },
+            )
+            Spacer(modifier = Modifier.height(CameraFallbackEditorialSpec.DIVIDER_VERTICAL_GAP_DP.dp))
+            Box(
+                modifier = Modifier
+                    .width(CameraFallbackEditorialSpec.DIVIDER_WIDTH_DP.dp)
+                    .height(CameraFallbackEditorialSpec.DIVIDER_HEIGHT_DP.dp)
+                    .background(
+                        Color(CameraFallbackEditorialSpec.DIVIDER_COLOR_ARGB)
+                            .copy(alpha = CameraFallbackEditorialSpec.DIVIDER_ALPHA),
+                    ),
+            )
+            Spacer(modifier = Modifier.height(CameraFallbackEditorialSpec.DIVIDER_VERTICAL_GAP_DP.dp))
+            Text(
+                text = title,
+                color = Color(CameraFallbackEditorialSpec.TITLE_COLOR_ARGB),
+                fontFamily = LifeFonts.DisplaySerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = CameraFallbackEditorialSpec.TITLE_FONT_SIZE_SP.sp,
+                letterSpacing = CameraFallbackEditorialSpec.TITLE_LETTER_SPACING_SP.sp,
+                textAlign = TextAlign.Center,
+                maxLines = CameraFallbackEditorialSpec.TITLE_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                onTextLayout = { result -> onTitleTextLayout?.invoke(result) },
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = body,
-                color = Color(0xFF9399AA),
+                color = Color(CameraFallbackEditorialSpec.BODY_COLOR_ARGB),
                 fontWeight = FontWeight.Normal,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
+                fontSize = CameraFallbackEditorialSpec.BODY_FONT_SIZE_SP.sp,
+                lineHeight = CameraFallbackEditorialSpec.BODY_LINE_HEIGHT_SP.sp,
                 textAlign = TextAlign.Center,
+                maxLines = CameraFallbackEditorialSpec.BODY_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                onTextLayout = { result -> onBodyTextLayout?.invoke(result) },
             )
             Spacer(modifier = Modifier.height(14.dp))
             Box(
@@ -4397,7 +4597,8 @@ private fun SharedViewfinderFallback(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(pillShape)
-                    .background(Color(0xFFF2F4FA))
+                    .background(Color(CameraFallbackEditorialSpec.PRIMARY_CTA_BG_ARGB))
+                    .border(CameraFallbackEditorialSpec.MICRO_BEVEL_WIDTH_DP.dp, primaryCtaMicroBevel, pillShape)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = primaryCta
@@ -4419,14 +4620,19 @@ private fun SharedViewfinderFallback(
                             }
                         }
                     }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
             ) {
                 Text(
                     text = primaryCta,
-                    color = Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX),
-                    fontSize = 11.5.sp,
+                    color = Color(CameraFallbackEditorialSpec.PRIMARY_CTA_TEXT_ARGB),
+                    fontSize = CameraFallbackEditorialSpec.PRIMARY_CTA_FONT_SIZE_SP.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp,
+                    letterSpacing = CameraFallbackEditorialSpec.PRIMARY_CTA_LETTER_SPACING_SP.sp,
+                    maxLines = CameraFallbackEditorialSpec.BUTTON_MAX_LINES,
+                    softWrap = CameraFallbackEditorialSpec.BUTTON_SOFT_WRAP,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    onTextLayout = { result -> onPrimaryCtaTextLayout?.invoke(result) },
                 )
             }
             if (!isCameraUnavailable) {
@@ -4436,8 +4642,8 @@ private fun SharedViewfinderFallback(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(pillShape)
-                        .background(Color(0xFF0C0D12))
-                        .border(DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp, coldMetalBorder, pillShape)
+                        .background(Color(CameraFallbackEditorialSpec.SECONDARY_CTA_BG_ARGB))
+                        .border(CameraFallbackEditorialSpec.MICRO_BEVEL_WIDTH_DP.dp, secondaryCtaMicroBevel, pillShape)
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = copy.CAMERA_FALLBACK_GALLERY_CTA
@@ -4449,13 +4655,18 @@ private fun SharedViewfinderFallback(
                         .pointerInput(Unit) {
                             detectTapGestures { onOpenGallery() }
                         }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
                 ) {
                     Text(
                         text = copy.CAMERA_FALLBACK_GALLERY_CTA,
-                        color = Color(0xFFD6DCEB),
-                        fontSize = 10.5.sp,
+                        color = Color(CameraFallbackEditorialSpec.SECONDARY_CTA_TEXT_ARGB),
+                        fontSize = CameraFallbackEditorialSpec.SECONDARY_CTA_FONT_SIZE_SP.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = CameraFallbackEditorialSpec.BUTTON_MAX_LINES,
+                        softWrap = CameraFallbackEditorialSpec.BUTTON_SOFT_WRAP,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        onTextLayout = { result -> onSecondaryCtaTextLayout?.invoke(result) },
                     )
                 }
             }
@@ -4967,7 +5178,10 @@ internal fun PicoAspectRatioCapsuleButton(
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
                 letterSpacing = 0.4.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -5082,7 +5296,10 @@ internal fun ProAspectRatioToggleButton(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 10.sp,
                 letterSpacing = 0.4.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 maxLines = 1,
                 softWrap = false,
             )
