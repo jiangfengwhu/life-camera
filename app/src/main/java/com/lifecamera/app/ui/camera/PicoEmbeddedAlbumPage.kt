@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -350,15 +352,19 @@ internal fun PicoEmbeddedAlbumPage(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .height(26.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color(0xFFF0E6D8))
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                .padding(horizontal = 10.dp),
                         ) {
                             Text(
                                 text = "清空",
                                 color = Color(0xFF6B5948),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
+                                style = LocalTextStyle.current.copy(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                             )
                         }
                     }
@@ -382,13 +388,11 @@ internal fun PicoEmbeddedAlbumPage(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .heightIn(min = 28.dp)
                     .graphicsLayer {
                         scaleX = moreAlbumPressScale
                         scaleY = moreAlbumPressScale
                     }
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(warmSand)
                     .clickable(
                         interactionSource = moreAlbumInteractionSource,
                         indication = null,
@@ -398,15 +402,26 @@ internal fun PicoEmbeddedAlbumPage(
                         systemPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
-                    }
-                    .padding(horizontal = 12.dp),
+                    },
             ) {
-                Text(
-                    text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
-                    color = Color(0xFF5D4C40),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(warmSand)
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
+                        color = Color(0xFF5D4C40),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = LocalTextStyle.current.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
             }
         }
 
