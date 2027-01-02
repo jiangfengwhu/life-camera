@@ -394,6 +394,119 @@ internal object EditorialExifImprintSpec {
 }
 
 /**
+ * Round 81 留声短片微缩 PBR 磁带条「动态 5 柱暖琥珀 Micro-VU 律动波纹」纯 Kotlin 规格契约（零 Android 依赖，100% JVM 可单测）：
+ * - 静态 3:4 晒图卡（`currentElapsedMs == null`）、第 0 帧静止封面（`reelAngleDeg <= 0f` 或 `currentElapsedMs <= 0L`）
+ *   以及尾帧滑行结束态（`voiceDurationMs <= 0L` 或 `currentElapsedMs >= voiceDurationMs`）严格返回 `false`，保证零暖琥珀像素污染；
+ * - 仅在留声短片播中态渲染 5 根暖琥珀（`#E2A84B @ 0.84f`）圆角竖条，开播前 250ms 淡入、结束前 250ms 淡出采用平滑余弦包络，
+ *   短音频（`< 500ms`）按 `min(FADE_ENVELOPE_MS, voiceDurationMs / 2)` 对称收口；
+ * - 采用对称加权（中间柱能量更高、外侧两柱克制）+ 多频有机正弦叠加，呈现自然呼吸感而非呆板同步或高频噪声。
+ */
+internal object EditorialCassetteMicroVuSpec {
+
+    /** 微缩磁带窗内 Micro-VU 律动柱数。 */
+    const val BAR_COUNT: Int = 5
+
+    /** 播前淡入与播尾淡出的平滑余弦包络时长（ms）。 */
+    const val FADE_ENVELOPE_MS: Long = 250L
+
+    /** 播中态单柱最小归一化高度占比。 */
+    const val MIN_BAR_FRACTION: Float = 0.18f
+
+    /** 播中态单柱最大归一化高度占比。 */
+    const val MAX_BAR_FRACTION: Float = 1.0f
+
+    /** 暖琥珀 Micro-VU 实心柱体 ARGB 色值（`#E2A84B @ 0.84f` = `0xD6E2A84B`）。 */
+    const val WARM_AMBER_VU_ARGB: Int = 0xD6E2A84B.toInt()
+
+    /** 单柱宽度（1080×1440 画布 px）。 */
+    const val BAR_WIDTH_PX: Float = 2.6f
+
+    /** 相邻柱间距（1080×1440 画布 px）。 */
+    const val BAR_GAP_PX: Float = 2.6f
+
+    /** 单柱最大高度（1080×1440 画布 px）。 */
+    const val MAX_BAR_HEIGHT_PX: Float = 14f
+
+    /** 单柱圆角半径（1080×1440 画布 px）。 */
+    const val BAR_CORNER_RADIUS_PX: Float = 1.3f
+
+    /**
+     * 判断当前渲染帧是否应当绘制微缩磁带条 Micro-VU：
+     * - 静态 3:4 晒图卡（`currentElapsedMs == null`）严格返回 `false`；
+     * - 第 0 帧静止封面（`reelAngleDeg <= 0f`、非有限值或 `currentElapsedMs <= 0L`）严格返回 `false`；
+     * - 尾帧滑行结束态（`voiceDurationMs <= 0L` 或 `currentElapsedMs >= voiceDurationMs`）严格返回 `false`；
+     * - 仅在留声短片播中态（`reelAngleDeg > 0f && currentElapsedMs in 1L until voiceDurationMs`）返回 `true`。
+     */
+    fun shouldRenderMicroVu(
+        reelAngleDeg: Float,
+        currentElapsedMs: Long?,
+        voiceDurationMs: Long,
+    ): Boolean {
+        if (!reelAngleDeg.isFinite() || reelAngleDeg <= 0f) return false
+        if (currentElapsedMs == null) return false
+        if (voiceDurationMs <= 0L) return false
+        return currentElapsedMs in 1L until voiceDurationMs
+    }
+
+    /**
+     * 计算首尾 250ms 平滑余弦淡入/淡出包络因子（`0.5f - 0.5f * cos(PI * t)`）：
+     * - 短音频（`< 500ms`）按 `min(FADE_ENVELOPE_MS, voiceDurationMs / 2)` 对称收口；
+     * - 非法或越界时刻严格返回 `0f`，返回值严格钳位在 `[0f, 1f]`。
+     */
+    fun computeEnvelopeFactor(
+        currentElapsedMs: Long,
+        voiceDurationMs: Long,
+    ): Float {
+        if (voiceDurationMs <= 0L || currentElapsedMs <= 0L || currentElapsedMs >= voiceDurationMs) {
+            return 0f
+        }
+        val effectiveFadeMs = minOf(FADE_ENVELOPE_MS, voiceDurationMs / 2L)
+        if (effectiveFadeMs <= 0L) return 0f
+        val edgeDistMs = minOf(currentElapsedMs, voiceDurationMs - currentElapsedMs)
+        if (edgeDistMs >= effectiveFadeMs) return 1f
+        val t = (edgeDistMs.toDouble() / effectiveFadeMs.toDouble()).coerceIn(0.0, 1.0)
+        return (0.5 - 0.5 * cos(Math.PI * t)).toFloat().coerceIn(0f, 1f)
+    }
+
+    /**
+     * 计算当前时刻各柱归一化高度数组（默认 5 柱）：
+     * - 对称加权（中间柱能量最高，外侧两柱较克制）+ 多频有机正弦叠加；
+     * - 乘以 [computeEnvelopeFactor] 并钳位到 `[MIN_BAR_FRACTION * envelope, MAX_BAR_FRACTION]`；
+     * - 当 `envelope <= 0f` 时全量返回 `0f`。
+     */
+    fun computeBarHeightsFraction(
+        currentElapsedMs: Long,
+        voiceDurationMs: Long,
+        barCount: Int = BAR_COUNT,
+    ): FloatArray {
+        if (barCount <= 0) return FloatArray(0)
+        val envelope = computeEnvelopeFactor(currentElapsedMs, voiceDurationMs)
+        if (!envelope.isFinite() || envelope <= 0f) {
+            return FloatArray(barCount) { 0f }
+        }
+        val tSec = currentElapsedMs.toDouble() / 1000.0
+        val center = (barCount - 1) * 0.5f
+        val minBound = (MIN_BAR_FRACTION * envelope).coerceIn(0f, MAX_BAR_FRACTION)
+        return FloatArray(barCount) { i ->
+            val dist = if (center > 0f) abs(i - center) / center else 0f
+            val symmetricWeight = (1.0f - 0.38f * dist).coerceIn(0.5f, 1.0f)
+
+            val primaryWave = sin(2.0 * Math.PI * 1.15 * tSec + i * 0.85)
+            val secondaryWave = 0.55 * sin(2.0 * Math.PI * 1.85 * tSec + i * 1.45 + 0.7)
+            val breathingSwell = 0.35 * sin(2.0 * Math.PI * 0.62 * tSec - i * 0.55 + 1.2)
+            val wave01 = (((primaryWave + secondaryWave + breathingSwell) / 1.9) * 0.5 + 0.5)
+                .coerceIn(0.0, 1.0)
+                .toFloat()
+
+            val rawFraction = (MIN_BAR_FRACTION + (MAX_BAR_FRACTION - MIN_BAR_FRACTION) * (0.28f + 0.72f * wave01)) *
+                symmetricWeight
+            val scaled = rawFraction * envelope
+            if (scaled.isFinite()) scaled.coerceIn(minBound, MAX_BAR_FRACTION) else minBound
+        }
+    }
+}
+
+/**
  * 出版级画册装裱明信片离线高分渲染器（Leica FOTOS / Halide Mark II / Glass / MUBI 质感）：
  * - 全程运行于 [Dispatchers.Default]，关键节点均执行 `coroutineContext.ensureActive()` 与 [runSuspendCatching]，保持协程取消安全；
  * - 防 OOM：先 `inJustDecodeBounds = true` 读取尺寸，按 [EditorialShareCardContract.computeInSampleSize] 精确降采样解码原图，
@@ -1834,6 +1947,78 @@ object EditorialShareCardRenderer {
             canvas.drawCircle(leftReelCx, centerY, 3.2f, fallbackReelHub)
             canvas.drawCircle(rightReelCx, centerY, 9.5f, fallbackReelOuter)
             canvas.drawCircle(rightReelCx, centerY, 3.2f, fallbackReelHub)
+        }
+
+        // R81：留声短片播中态 5 柱暖琥珀 Micro-VU 律动波纹（静态 3:4 晒图卡、首帧封面与尾帧结束态严格不绘制）
+        if (EditorialCassetteMicroVuSpec.shouldRenderMicroVu(
+                reelAngleDeg = reelAngleDeg,
+                currentElapsedMs = currentElapsedMs,
+                voiceDurationMs = voiceDurationMs,
+            )
+        ) {
+            val elapsedMs = currentElapsedMs ?: 0L
+            val barFractions = EditorialCassetteMicroVuSpec.computeBarHeightsFraction(
+                currentElapsedMs = elapsedMs,
+                voiceDurationMs = voiceDurationMs,
+            )
+            if (barFractions.isNotEmpty()) {
+                val barWidth = EditorialCassetteMicroVuSpec.BAR_WIDTH_PX
+                val barGap = EditorialCassetteMicroVuSpec.BAR_GAP_PX
+                val maxBarHeight = EditorialCassetteMicroVuSpec.MAX_BAR_HEIGHT_PX
+                val barCorner = EditorialCassetteMicroVuSpec.BAR_CORNER_RADIUS_PX
+                val totalWidth = barFractions.size * barWidth + (barFractions.size - 1) * barGap
+                val midX = (leftReelCx + rightReelCx) * 0.5f
+                val startX = midX - totalWidth * 0.5f
+
+                // 严格裁切于左右卷轴之间的观察窗中段，杜绝柔光或柱体溢出磁带槽或遮挡卷轴
+                val vuSafeLeft = leftReelCx + reelRadius + 2f
+                val vuSafeRight = rightReelCx - reelRadius - 2f
+                val vuClipRect = RectF(
+                    vuSafeLeft,
+                    windowRect.top + 2f,
+                    vuSafeRight,
+                    windowRect.bottom - 2f,
+                )
+                canvas.save()
+                canvas.clipRect(vuClipRect)
+
+                // 极克制底层暖琥珀柔光（严格局限在磁带窗中段内部，营造通电声波微晕）
+                val envelope = EditorialCassetteMicroVuSpec.computeEnvelopeFactor(elapsedMs, voiceDurationMs)
+                val glowAlpha = (38f * envelope).roundToInt().coerceIn(0, 255)
+                if (glowAlpha > 0) {
+                    val vuGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        shader = RadialGradient(
+                            midX,
+                            centerY,
+                            totalWidth * 0.72f,
+                            intArrayOf(
+                                Color.argb(glowAlpha, 0xE2, 0xA8, 0x4B),
+                                Color.TRANSPARENT,
+                            ),
+                            floatArrayOf(0f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                    }
+                    canvas.drawCircle(midX, centerY, totalWidth * 0.72f, vuGlowPaint)
+                }
+
+                // 5 根暖琥珀圆角竖条（#E2A84B @ 0.84f 实心抗锯齿，垂直居中于磁带窗中轴）
+                val vuBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = EditorialCassetteMicroVuSpec.WARM_AMBER_VU_ARGB
+                }
+                for (i in barFractions.indices) {
+                    val fraction = barFractions[i].coerceIn(0f, EditorialCassetteMicroVuSpec.MAX_BAR_FRACTION)
+                    val barHeight = maxBarHeight * fraction
+                    if (barHeight <= 0.1f) continue
+                    val left = startX + i * (barWidth + barGap)
+                    val top = centerY - barHeight * 0.5f
+                    val barRect = RectF(left, top, left + barWidth, top + barHeight)
+                    canvas.drawRoundRect(barRect, barCorner, barCorner, vuBarPaint)
+                }
+                canvas.restore()
+            }
         }
 
         // 清晰等宽 tnum 时长/实时播放读数（静态如 00:14，动态留声短片递增如 00:01 -> 00:14）
