@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -79,8 +80,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -100,6 +104,7 @@ import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.museum.MuseumVectorIcons
 import com.lifecamera.app.ui.museum.PbrPillActionButton
 import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
@@ -198,6 +203,52 @@ object DarkroomPermissionContract {
 }
 
 /**
+ * Round 71 暗房印样选片抽屉全局排版与光学基线契约（纯 Kotlin，供 JVM 单测直接校验）：
+ * - 全局关闭 Android 额外字体上下留白（`INCLUDE_FONT_PADDING = false`），消除胶囊与角标视觉偏低；
+ * - 动态数字区域（导入计数、批量装裱进度、选中序号角标与未授权眉标）统一启用 `tnum` 等宽数字防抖；
+ * - 顶栏与分桶筛选胶囊统一 `0.4.sp` 微字距与单行省略防溢出策略；
+ * - 未授权引导态对齐 R50 日系纸品店排版语言，采用 `PHOTO ARCHIVE` 等宽眉标与清晰主副呼吸层级。
+ */
+object DarkroomContactSheetTypographySpec {
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val TABULAR_NUMERALS_FEATURE: String = "tnum"
+    const val CAPSULE_LETTER_SPACING_SP: Float = 0.4f
+    const val HEADER_ACTION_FONT_SIZE_SP: Float = 12.5f
+    const val HEADER_BUCKET_FONT_SIZE_SP: Float = 13f
+    const val HEADER_BUCKET_MAX_WIDTH_DP: Float = 152f
+    const val HEADER_BUCKET_TEXT_MAX_WIDTH_DP: Float = 112f
+    const val BATCH_PROGRESS_FONT_SIZE_SP: Float = 12f
+    const val BUCKET_CHIP_FONT_SIZE_SP: Float = 11.5f
+    const val BUCKET_CHIP_HEIGHT_DP: Float = 30f
+    const val BUCKET_CHIP_MAX_LINES: Int = 1
+    const val BUCKET_CHIP_MAX_WIDTH_DP: Float = 148f
+    const val SELECTION_BADGE_SIZE_DP: Float = 20f
+    const val SELECTION_BADGE_FONT_SIZE_SP: Float = 10f
+    const val UNAUTHORIZED_EYEBROW_TEXT: String = "PHOTO ARCHIVE"
+    const val UNAUTHORIZED_EYEBROW_FONT_SIZE_SP: Float = 9.5f
+    const val UNAUTHORIZED_EYEBROW_LETTER_SPACING_SP: Float = 1.8f
+    const val UNAUTHORIZED_TITLE_TEXT: String = "翻开你的相册"
+    const val UNAUTHORIZED_TITLE_FONT_SIZE_SP: Float = 18f
+    const val UNAUTHORIZED_TITLE_LETTER_SPACING_SP: Float = 0.6f
+    const val UNAUTHORIZED_SUBTITLE_TEXT: String = "授权读取本地相册即可批量选片导入"
+    const val UNAUTHORIZED_SUBTITLE_FONT_SIZE_SP: Float = 12.5f
+    const val UNAUTHORIZED_SUBTITLE_LINE_HEIGHT_SP: Float = 19f
+    const val UNAUTHORIZED_CTA_FONT_SIZE_SP: Float = 13f
+}
+
+/**
+ * 纯测试/预览态覆盖配置（默认 `null` 时生产路径 100% 不变）：
+ * 允许在 Robolectric 实渲或 Compose 预览中直接注入授权状态、模拟照片列表、展开分桶条与初始选中项。
+ */
+data class DarkroomContactSheetPreviewOverride(
+    val accessState: DarkroomMediaAccessState = DarkroomMediaAccessState.FULL,
+    val photos: List<LocalAlbumPhoto> = emptyList(),
+    val initialSelectedUris: List<String> = emptyList(),
+    val initialShowBucketBar: Boolean = false,
+    val initialSelectedBucket: String? = null,
+)
+
+/**
  * 全新洁净架构顶部下拉「选片台」背光灯箱抽屉（100% 离线 3D PBR 烘焙资产 + 零 Canvas）：
  * - 物理载体：`pbr_lightbox_tray.webp`（喷砂阳极铝外框 + 透光乳白亚克力背光漫射灯盘）；
  * - 顶部安全区 `statusBarsPadding()` 避让 + 「选片台」与「N 张」计数 + `PbrPillActionButton` 操作键；
@@ -217,6 +268,7 @@ fun DarkroomContactSheetDrawer(
     onCancelBatchImport: (() -> Unit)? = null,
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
     motionPolicy: ReducedMotionPolicy? = null,
+    previewOverride: DarkroomContactSheetPreviewOverride? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -231,6 +283,7 @@ fun DarkroomContactSheetDrawer(
         !resolvedMotionPolicy.enableAmbientBreathing
 
     fun checkAccessState(): DarkroomMediaAccessState {
+        if (previewOverride != null) return previewOverride.accessState
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val full = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
             val selected = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
@@ -244,16 +297,21 @@ fun DarkroomContactSheetDrawer(
         }
     }
 
-    var accessState by remember { mutableStateOf(checkAccessState()) }
-    var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
+    var accessState by remember(previewOverride) { mutableStateOf(checkAccessState()) }
+    var photos by remember(previewOverride) { mutableStateOf(previewOverride?.photos ?: emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    var selectedBucket by remember { mutableStateOf<String?>(null) }
-    var showBucketBar by remember { mutableStateOf(false) }
-    val selectedUris = remember { mutableStateListOf<String>() }
+    var selectedBucket by remember(previewOverride) { mutableStateOf(previewOverride?.initialSelectedBucket) }
+    var showBucketBar by remember(previewOverride) { mutableStateOf(previewOverride?.initialShowBucketBar ?: false) }
+    val selectedUris = remember(previewOverride) {
+        mutableStateListOf<String>().apply {
+            previewOverride?.initialSelectedUris?.let(::addAll)
+        }
+    }
     var isImportingClosing by remember { mutableStateOf(false) }
     var lockedImportCount by remember { mutableStateOf(0) }
 
     suspend fun reloadPhotos() {
+        if (previewOverride != null) return
         isLoading = true
         try {
             photos = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 240)
@@ -406,8 +464,16 @@ fun DarkroomContactSheetDrawer(
                         Text(
                             text = if (showClearAction) "清除" else "关闭",
                             color = Color(0xFF3A3632),
-                            fontSize = 12.5.sp,
+                            fontSize = DarkroomContactSheetTypographySpec.HEADER_ACTION_FONT_SIZE_SP.sp,
                             fontWeight = FontWeight.Medium,
+                            letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(
+                                    includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                ),
+                            ),
                         )
                     }
 
@@ -424,7 +490,9 @@ fun DarkroomContactSheetDrawer(
                         minWidth = 96.dp,
                         isActive = showBucketBar,
                         contentPadding = PaddingValues(horizontal = 13.dp),
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .widthIn(max = DarkroomContactSheetTypographySpec.HEADER_BUCKET_MAX_WIDTH_DP.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -433,8 +501,19 @@ fun DarkroomContactSheetDrawer(
                             Text(
                                 text = selectedBucket ?: "全部照片",
                                 color = Color(0xFF3A3632),
-                                fontSize = 13.sp,
+                                fontSize = DarkroomContactSheetTypographySpec.HEADER_BUCKET_FONT_SIZE_SP.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
+                                modifier = Modifier.widthIn(
+                                    max = DarkroomContactSheetTypographySpec.HEADER_BUCKET_TEXT_MAX_WIDTH_DP.dp,
+                                ),
                             )
                             Icon(
                                 imageVector = if (showBucketBar) MuseumVectorIcons.ChevronUp else MuseumVectorIcons.ChevronDown,
@@ -498,8 +577,17 @@ fun DarkroomContactSheetDrawer(
                             Text(
                                 text = "导入 ($displayImportCount)",
                                 color = Color(0xFFFFFEFB),
-                                fontSize = 12.5.sp,
+                                fontSize = DarkroomContactSheetTypographySpec.HEADER_ACTION_FONT_SIZE_SP.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFeatureSettings = DarkroomContactSheetTypographySpec.TABULAR_NUMERALS_FEATURE,
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
                             )
                         }
                     } else {
@@ -519,8 +607,16 @@ fun DarkroomContactSheetDrawer(
                             Text(
                                 text = "系统选图",
                                 color = Color(0xFF3A3632),
-                                fontSize = 12.5.sp,
+                                fontSize = DarkroomContactSheetTypographySpec.HEADER_ACTION_FONT_SIZE_SP.sp,
                                 fontWeight = FontWeight.Medium,
+                                letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
                             )
                         }
                     }
@@ -541,14 +637,32 @@ fun DarkroomContactSheetDrawer(
                         Text(
                             text = "正在装裱 ${batchImportProgress.completedCount}/${batchImportProgress.totalCount}",
                             color = Color(0xFF453F37),
-                            fontSize = 12.sp,
+                            fontSize = DarkroomContactSheetTypographySpec.BATCH_PROGRESS_FONT_SIZE_SP.sp,
+                            letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontFeatureSettings = DarkroomContactSheetTypographySpec.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(
+                                    includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                ),
+                            ),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (onCancelBatchImport != null) {
                             Text(
                                 text = "取消",
                                 color = Color(0xFFDF442E),
-                                fontSize = 12.sp,
+                                fontSize = DarkroomContactSheetTypographySpec.BATCH_PROGRESS_FONT_SIZE_SP.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
                                 modifier = Modifier.clickable { onCancelBatchImport() },
                             )
                         }
@@ -571,7 +685,7 @@ fun DarkroomContactSheetDrawer(
                                 showBucketBar = false
                             },
                             contentDescription = "显示全部照片",
-                            height = 30.dp,
+                            height = DarkroomContactSheetTypographySpec.BUCKET_CHIP_HEIGHT_DP.dp,
                             minWidth = 54.dp,
                             isActive = selectedBucket == null,
                             contentPadding = PaddingValues(horizontal = 12.dp),
@@ -579,8 +693,16 @@ fun DarkroomContactSheetDrawer(
                             Text(
                                 text = "全部",
                                 color = Color(0xFF2E2822),
-                                fontSize = 11.5.sp,
+                                fontSize = DarkroomContactSheetTypographySpec.BUCKET_CHIP_FONT_SIZE_SP.sp,
                                 fontWeight = if (selectedBucket == null) FontWeight.SemiBold else FontWeight.Normal,
+                                letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                maxLines = DarkroomContactSheetTypographySpec.BUCKET_CHIP_MAX_LINES,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
                             )
                         }
                         buckets.forEach { bucket ->
@@ -592,16 +714,27 @@ fun DarkroomContactSheetDrawer(
                                     showBucketBar = false
                                 },
                                 contentDescription = "筛选相册 $bucket",
-                                height = 30.dp,
+                                height = DarkroomContactSheetTypographySpec.BUCKET_CHIP_HEIGHT_DP.dp,
                                 minWidth = 56.dp,
                                 isActive = isSelected,
                                 contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.widthIn(
+                                    max = DarkroomContactSheetTypographySpec.BUCKET_CHIP_MAX_WIDTH_DP.dp,
+                                ),
                             ) {
                                 Text(
                                     text = bucket,
                                     color = Color(0xFF2E2822),
-                                    fontSize = 11.5.sp,
+                                    fontSize = DarkroomContactSheetTypographySpec.BUCKET_CHIP_FONT_SIZE_SP.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                    maxLines = DarkroomContactSheetTypographySpec.BUCKET_CHIP_MAX_LINES,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(
+                                        platformStyle = PlatformTextStyle(
+                                            includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                        ),
+                                    ),
                                 )
                             }
                         }
@@ -618,13 +751,56 @@ fun DarkroomContactSheetDrawer(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp),
                         ) {
                             Text(
-                                text = "授权读取本地相册即可批量选片导入",
-                                color = Color(0xFF6B6257),
-                                fontSize = 13.5.sp,
+                                text = DarkroomContactSheetTypographySpec.UNAUTHORIZED_EYEBROW_TEXT,
+                                color = Color(0xFF7D7265),
+                                fontSize = DarkroomContactSheetTypographySpec.UNAUTHORIZED_EYEBROW_FONT_SIZE_SP.sp,
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = DarkroomContactSheetTypographySpec.UNAUTHORIZED_EYEBROW_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    fontFeatureSettings = DarkroomContactSheetTypographySpec.TABULAR_NUMERALS_FEATURE,
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = DarkroomContactSheetTypographySpec.UNAUTHORIZED_TITLE_TEXT,
+                                color = Color(0xFF2E2822),
+                                fontSize = DarkroomContactSheetTypographySpec.UNAUTHORIZED_TITLE_FONT_SIZE_SP.sp,
+                                fontFamily = LifeFonts.DisplaySerif,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = DarkroomContactSheetTypographySpec.UNAUTHORIZED_TITLE_LETTER_SPACING_SP.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = DarkroomContactSheetTypographySpec.UNAUTHORIZED_SUBTITLE_TEXT,
+                                color = Color(0xFF6B6257),
+                                fontSize = DarkroomContactSheetTypographySpec.UNAUTHORIZED_SUBTITLE_FONT_SIZE_SP.sp,
+                                lineHeight = DarkroomContactSheetTypographySpec.UNAUTHORIZED_SUBTITLE_LINE_HEIGHT_SP.sp,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(
+                                        includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                    ),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
                             PbrPillActionButton(
                                 onClick = {
                                     val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -646,8 +822,16 @@ fun DarkroomContactSheetDrawer(
                                 Text(
                                     text = "允许访问相册",
                                     color = Color(0xFF2E2822),
-                                    fontSize = 13.sp,
+                                    fontSize = DarkroomContactSheetTypographySpec.UNAUTHORIZED_CTA_FONT_SIZE_SP.sp,
                                     fontWeight = FontWeight.Medium,
+                                    letterSpacing = DarkroomContactSheetTypographySpec.CAPSULE_LETTER_SPACING_SP.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(
+                                        platformStyle = PlatformTextStyle(
+                                            includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                                        ),
+                                    ),
                                 )
                             }
                         }
@@ -931,7 +1115,7 @@ internal fun LightboxPhotoTile(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
-                    .size(20.dp)
+                    .size(DarkroomContactSheetTypographySpec.SELECTION_BADGE_SIZE_DP.dp)
                     .graphicsLayer { alpha = badgeAlphaState.value }
                     .clip(CircleShape)
                     .background(Color(0xFFD06040))
@@ -940,9 +1124,18 @@ internal fun LightboxPhotoTile(
                 Text(
                     text = selectionOrder.toString(),
                     color = Color(0xFFFFFEFB),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = DarkroomContactSheetTypographySpec.SELECTION_BADGE_FONT_SIZE_SP.sp,
+                    fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFeatureSettings = DarkroomContactSheetTypographySpec.TABULAR_NUMERALS_FEATURE,
+                        platformStyle = PlatformTextStyle(
+                            includeFontPadding = DarkroomContactSheetTypographySpec.INCLUDE_FONT_PADDING,
+                        ),
+                    ),
                 )
             }
         } else if (isImported) {
