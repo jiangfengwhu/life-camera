@@ -344,6 +344,45 @@ internal fun formatShareCaptionForClipboard(
 
 internal const val DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP: Float = 84f
 internal const val DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO: Float = 1.4f
+internal const val DETAIL_SWIPE_DOWN_MIN_SCALE: Float = 0.96f
+internal const val DETAIL_SWIPE_DOWN_MAX_OVERSHOOT_FACTOR: Float = 1.65f
+
+internal data class DetailSwipeDownTransform(
+    val translationYPx: Float,
+    val scale: Float,
+    val progress: Float,
+)
+
+/**
+ * 计算详情页单手下滑放回手势的阻尼跟手位移（`translationYPx`）与微缩比（`1.0f → 0.96f`）：
+ * - 非正值或非有限输入返回恒等变换（`0f, 1f, 0f`）；
+ * - 阈值（`84.dp`）以内按 `0.85f` 系数提供柔和 1:1 阻尼跟手；
+ * - 越过阈值后进入渐进弹性阻尼区，避免卡面滑离可视区域；
+ * - 缩放比随归一化进度平滑微缩至 `0.96f`。
+ */
+internal fun computeDetailSwipeDownTransform(
+    rawDragY: Float,
+    thresholdPx: Float,
+): DetailSwipeDownTransform {
+    if (!rawDragY.isFinite() || !thresholdPx.isFinite() || rawDragY <= 0f || thresholdPx <= 0f) {
+        return DetailSwipeDownTransform(translationYPx = 0f, scale = 1f, progress = 0f)
+    }
+    val normalized = (rawDragY / thresholdPx).coerceIn(0f, 1f)
+    val dampedTranslationY = if (rawDragY <= thresholdPx) {
+        rawDragY * 0.85f
+    } else {
+        val baseY = thresholdPx * 0.85f
+        val extra = rawDragY - thresholdPx
+        val maxExtra = thresholdPx * (DETAIL_SWIPE_DOWN_MAX_OVERSHOOT_FACTOR - 0.85f)
+        baseY + maxExtra * (extra / (extra + thresholdPx))
+    }
+    val scale = 1f - (1f - DETAIL_SWIPE_DOWN_MIN_SCALE) * normalized
+    return DetailSwipeDownTransform(
+        translationYPx = dampedTranslationY,
+        scale = scale.coerceIn(DETAIL_SWIPE_DOWN_MIN_SCALE, 1f),
+        progress = normalized,
+    )
+}
 
 /**
  * 判定详情页单手下滑手势是否满足「轻滑下拉放回架上」触发条件：
@@ -1185,6 +1224,12 @@ fun MuseumExhibitDetailScreen(
         cassettePhase != CassetteDeckPhase.RECORDING &&
         !isReturningToRack
     val swipeDownPutBackThresholdPx = with(density) { DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP.dp.toPx() }
+    val detailSwipeDownOffsetY = remember(activeRecord.id) { Animatable(0f) }
+    LaunchedEffect(canDismissBySwipeDown, isReturningToRack) {
+        if (!canDismissBySwipeDown && !isReturningToRack && detailSwipeDownOffsetY.value != 0f) {
+            detailSwipeDownOffsetY.snapTo(0f)
+        }
+    }
     // 背面手写编辑态软键盘上抬隔离状态：顶层 Composable 绝不直接读取软键盘 Insets，
     // 仅由轻量隔离作用域 BackEditImeLiftObserver 在背面编辑态下驱动，并延迟至 graphicsLayer 读取（整页零重组）
     val backEditImeLiftDpState = remember(activeRecord.id) { mutableStateOf(0.dp) }
@@ -1200,44 +1245,89 @@ fun MuseumExhibitDetailScreen(
             .then(
                 if (canDismissBySwipeDown) {
                     Modifier.pointerInput(activeRecord.id, swipeDownPutBackThresholdPx, canDismissBySwipeDown) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var totalX = 0f
-                            var totalY = 0f
-                            var aborted = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    break
-                                }
-                                if (change.isConsumed) {
-                                    aborted = true
-                                    break
-                                }
-                                val delta = change.positionChange()
-                                totalX += delta.x
-                                totalY += delta.y
-                                if (abs(totalX) > viewConfiguration.touchSlop && abs(totalX) >= abs(totalY)) {
-                                    aborted = true
-                                    break
-                                }
-                                if (totalY > viewConfiguration.touchSlop &&
-                                    abs(totalY) > abs(totalX) * DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO
-                                ) {
-                                    change.consume()
+                        coroutineScope {
+                            val swipeSnapChannel = Channel<Float>(Channel.CONFLATED)
+                            val swipeSnapJob = launch {
+                                for (targetY in swipeSnapChannel) {
+                                    detailSwipeDownOffsetY.snapTo(targetY)
                                 }
                             }
-                            if (!aborted &&
-                                shouldTriggerDetailSwipeDownPutBack(
-                                    totalX = totalX,
-                                    totalY = totalY,
-                                    thresholdPx = swipeDownPutBackThresholdPx,
-                                    canDismissBySwipeDown = canDismissBySwipeDown,
-                                )
-                            ) {
-                                tactile.haptic(HapticCue.TICK)
-                                triggerPutBackToRack()
+                            var springBackJob: Job? = null
+                            try {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    springBackJob?.cancel()
+                                    swipeSnapChannel.tryReceive()
+                                    var totalX = 0f
+                                    var totalY = 0f
+                                    var aborted = false
+                                    var isVerticalDragEngaged = false
+                                    var crossedThresholdHapticFired = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            break
+                                        }
+                                        if (change.isConsumed) {
+                                            aborted = true
+                                            break
+                                        }
+                                        val delta = change.positionChange()
+                                        totalX += delta.x
+                                        totalY += delta.y
+                                        if (!isVerticalDragEngaged &&
+                                            abs(totalX) > viewConfiguration.touchSlop &&
+                                            abs(totalX) >= abs(totalY)
+                                        ) {
+                                            aborted = true
+                                            break
+                                        }
+                                        if (totalY > viewConfiguration.touchSlop &&
+                                            abs(totalY) > abs(totalX) * DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO
+                                        ) {
+                                            isVerticalDragEngaged = true
+                                            change.consume()
+                                            swipeSnapChannel.trySend(totalY.coerceAtLeast(0f))
+                                            if (!crossedThresholdHapticFired && totalY > swipeDownPutBackThresholdPx) {
+                                                crossedThresholdHapticFired = true
+                                                tactile.haptic(HapticCue.TICK)
+                                            }
+                                        } else if (isVerticalDragEngaged) {
+                                            change.consume()
+                                            swipeSnapChannel.trySend(totalY.coerceAtLeast(0f))
+                                        }
+                                    }
+                                    swipeSnapChannel.tryReceive()
+                                    if (!aborted &&
+                                        shouldTriggerDetailSwipeDownPutBack(
+                                            totalX = totalX,
+                                            totalY = totalY,
+                                            thresholdPx = swipeDownPutBackThresholdPx,
+                                            canDismissBySwipeDown = canDismissBySwipeDown,
+                                        )
+                                    ) {
+                                        if (!crossedThresholdHapticFired) {
+                                            tactile.haptic(HapticCue.TICK)
+                                        }
+                                        triggerPutBackToRack()
+                                    } else if (isVerticalDragEngaged || detailSwipeDownOffsetY.value > 0.5f) {
+                                        springBackJob?.cancel()
+                                        springBackJob = scope.launch {
+                                            detailSwipeDownOffsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.72f,
+                                                    stiffness = 460f,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            } finally {
+                                springBackJob?.cancel()
+                                swipeSnapJob.cancel()
+                                swipeSnapChannel.close()
                             }
                         }
                     }
@@ -1335,10 +1425,10 @@ fun MuseumExhibitDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp + 0.92f 实体按压弹簧）
+                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp + 0.92f 零重组按压弹簧 + 两段式触觉）
                         val shareInteractionSource = remember { MutableInteractionSource() }
                         val isSharePressed by shareInteractionSource.collectIsPressedAsState()
-                        val sharePressScale by animateFloatAsState(
+                        val sharePressScaleState = animateFloatAsState(
                             targetValue = if (isSharePressed) 0.92f else 1f,
                             animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                             label = "detailSharePressScale",
@@ -1350,6 +1440,7 @@ fun MuseumExhibitDetailScreen(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .graphicsLayer {
+                                    val sharePressScale = sharePressScaleState.value
                                     scaleX = sharePressScale
                                     scaleY = sharePressScale
                                 }
@@ -1389,7 +1480,7 @@ fun MuseumExhibitDetailScreen(
                         Box {
                             val moreInteractionSource = remember { MutableInteractionSource() }
                             val isMorePressed by moreInteractionSource.collectIsPressedAsState()
-                            val morePressScale by animateFloatAsState(
+                            val morePressScaleState = animateFloatAsState(
                                 targetValue = if (isMorePressed) 0.92f else 1f,
                                 animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                                 label = "detailMorePressScale",
@@ -1401,6 +1492,7 @@ fun MuseumExhibitDetailScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .graphicsLayer {
+                                        val morePressScale = morePressScaleState.value
                                         scaleX = morePressScale
                                         scaleY = morePressScale
                                     }
@@ -1425,6 +1517,7 @@ fun MuseumExhibitDetailScreen(
                                         role = Role.Button,
                                         onClick = {
                                             autoPutBackCancelled = true
+                                            tactile.haptic(HapticCue.CLICK)
                                             isMoreMenuOpen = true
                                         },
                                     ),
@@ -1712,9 +1805,15 @@ fun MuseumExhibitDetailScreen(
                                 1f
                             }
                             val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
+                            val swipeDownTransform = computeDetailSwipeDownTransform(
+                                rawDragY = detailSwipeDownOffsetY.value,
+                                thresholdPx = swipeDownPutBackThresholdPx,
+                            )
+                            val swipeDownTy = swipeDownTransform.translationYPx * p
+                            val swipeDownScale = 1f - (1f - swipeDownTransform.scale) * p
                             translationX = animatedTx
-                            translationY = animatedTy - backEditImeLiftDpState.value.toPx()
-                            val s = animatedScale * flipRenderState.liftScale
+                            translationY = animatedTy + swipeDownTy - backEditImeLiftDpState.value.toPx()
+                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale
                             // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
                             scaleX = s * 1.48f
                             scaleY = s * 1.44f
@@ -1748,9 +1847,15 @@ fun MuseumExhibitDetailScreen(
                             } else {
                                 1f
                             }
+                            val swipeDownTransform = computeDetailSwipeDownTransform(
+                                rawDragY = detailSwipeDownOffsetY.value,
+                                thresholdPx = swipeDownPutBackThresholdPx,
+                            )
+                            val swipeDownTy = swipeDownTransform.translationYPx * p
+                            val swipeDownScale = 1f - (1f - swipeDownTransform.scale) * p
                             translationX = animatedTx
-                            translationY = animatedTy
-                            val s = animatedScale * flipRenderState.liftScale
+                            translationY = animatedTy + swipeDownTy
+                            val s = animatedScale * flipRenderState.liftScale * swipeDownScale
                             scaleX = s
                             scaleY = s
                             rotationY = flipRotationY
@@ -1793,6 +1898,7 @@ fun MuseumExhibitDetailScreen(
                                 animateFlipTo(true)
                             }
                         },
+                        tactile = tactile,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -2024,10 +2130,10 @@ fun MuseumExhibitDetailScreen(
                     )
                 }
 
-                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、按压缩放 0.95f)
+                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、按压缩放 0.95f，延迟至 graphicsLayer 读值零重组)
                 val putBackInteractionSource = remember { MutableInteractionSource() }
                 val isPutBackPressed by putBackInteractionSource.collectIsPressedAsState()
-                val putBackPressScale by animateFloatAsState(
+                val putBackPressScaleState = animateFloatAsState(
                     targetValue = if (isPutBackPressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
                     label = "putBackCapsulePressScale",
@@ -2036,6 +2142,7 @@ fun MuseumExhibitDetailScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .graphicsLayer {
+                            val putBackPressScale = putBackPressScaleState.value
                             scaleX = putBackPressScale
                             scaleY = putBackPressScale
                         }
@@ -2152,6 +2259,7 @@ private fun PostcardRackFrontCard(
     onStrokeCommitted: (com.lifecamera.app.ui.journal.PaperStroke) -> Unit,
     onTapVoiceCapsule: () -> Unit = {},
     onTapToFlip: () -> Unit,
+    tactile: TactileEngine? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -2329,7 +2437,14 @@ private fun PostcardRackFrontCard(
             }
             val voiceCapsuleInteractionSource = remember { MutableInteractionSource() }
             val isVoiceCapsulePressed by voiceCapsuleInteractionSource.collectIsPressedAsState()
-            val voiceCapsulePressScale by animateFloatAsState(
+            var wasVoiceCapsulePressed by remember { mutableStateOf(false) }
+            LaunchedEffect(isVoiceCapsulePressed) {
+                if (isVoiceCapsulePressed && !wasVoiceCapsulePressed) {
+                    tactile?.haptic(HapticCue.TICK)
+                }
+                wasVoiceCapsulePressed = isVoiceCapsulePressed
+            }
+            val voiceCapsulePressScaleState = animateFloatAsState(
                 targetValue = if (isVoiceCapsulePressed) 0.94f else 1f,
                 animationSpec = spring(dampingRatio = 0.68f, stiffness = 580f),
                 label = "frontVoiceCapsulePressScale",
@@ -2360,6 +2475,7 @@ private fun PostcardRackFrontCard(
                     .align(Alignment.BottomEnd)
                     .padding(end = 15.dp, bottom = 15.dp)
                     .graphicsLayer {
+                        val voiceCapsulePressScale = voiceCapsulePressScaleState.value
                         scaleX = voiceCapsulePressScale
                         scaleY = voiceCapsulePressScale
                     }
@@ -2519,7 +2635,7 @@ private fun ShareCardPreviewOverlay(
                     alpha = progressProvider().coerceIn(0f, 1f)
                 },
         ) {
-            // 右上角轻暖磨砂关闭圆钮（isPressed 上升沿补发 HapticCue.TICK）
+            // 右上角轻暖磨砂关闭圆钮（两段式触觉：isPressed 上升沿 HapticCue.TICK -> 释放执行 HapticCue.CLICK）
             val closeInteractionSource = remember { MutableInteractionSource() }
             val isClosePressed by closeInteractionSource.collectIsPressedAsState()
             var wasClosePressed by remember { mutableStateOf(false) }
@@ -2529,7 +2645,7 @@ private fun ShareCardPreviewOverlay(
                 }
                 wasClosePressed = isClosePressed
             }
-            val closePressScale by animateFloatAsState(
+            val closePressScaleState = animateFloatAsState(
                 targetValue = if (isClosePressed) 0.92f else 1f,
                 animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                 label = "sharePreviewClosePressScale",
@@ -2540,6 +2656,7 @@ private fun ShareCardPreviewOverlay(
                     .align(Alignment.TopEnd)
                     .padding(top = statusBarTopDp + 28.dp, end = 22.dp)
                     .graphicsLayer {
+                        val closePressScale = closePressScaleState.value
                         scaleX = closePressScale
                         scaleY = closePressScale
                     }
@@ -2561,7 +2678,10 @@ private fun ShareCardPreviewOverlay(
                         interactionSource = closeInteractionSource,
                         indication = null,
                         role = Role.Button,
-                        onClick = onDismiss,
+                        onClick = {
+                            tactile.haptic(HapticCue.CLICK)
+                            onDismiss()
+                        },
                     ),
             ) {
                 Icon(
@@ -2793,7 +2913,7 @@ private fun ShareCardPreviewOverlay(
                 val styleTabHeightDp = 26.dp
                 val styleTabGapDp = 3.dp
                 val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
-                val thumbProgress by animateFloatAsState(
+                val thumbProgressState = animateFloatAsState(
                     targetValue = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 1f else 0f,
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
                     label = "shareStyleThumbProgress",
@@ -2823,12 +2943,13 @@ private fun ShareCardPreviewOverlay(
                             )
                             .padding(3.dp),
                     ) {
-                        // 单一底层白色滑块：经 graphicsLayer { translationX } 平滑滑动，保留 0.6.dp 顶亮微倒角
+                        // 单一底层白色滑块：经 graphicsLayer { translationX } 延迟读值平滑滑动（零重组），保留 0.6.dp 顶亮微倒角
                         Box(
                             modifier = Modifier
                                 .width(styleTabWidthDp)
                                 .height(styleTabHeightDp)
                                 .graphicsLayer {
+                                    val thumbProgress = thumbProgressState.value
                                     translationX = thumbProgress * tabStepPx
                                 }
                                 .clip(styleTrackShape)
@@ -2878,11 +2999,18 @@ private fun ShareCardPreviewOverlay(
                         }
                     }
 
-                    // 有故事时右侧极克制暖沙磨砂微胶囊「复制配文」（小红书/朋友圈一键发帖助攻，1.4s 自动复原）
+                    // 有故事时右侧极克制暖沙磨砂微胶囊「复制配文」（两段式触觉：按下上升沿 TICK -> 释放 CONFIRM，1.4s 自动复原）
                     if (story.isNotBlank()) {
                         val copyInteractionSource = remember { MutableInteractionSource() }
                         val isCopyPressed by copyInteractionSource.collectIsPressedAsState()
-                        val copyPressScale by animateFloatAsState(
+                        var wasCopyPressed by remember { mutableStateOf(false) }
+                        LaunchedEffect(isCopyPressed) {
+                            if (isCopyPressed && !wasCopyPressed) {
+                                tactile.haptic(HapticCue.TICK)
+                            }
+                            wasCopyPressed = isCopyPressed
+                        }
+                        val copyPressScaleState = animateFloatAsState(
                             targetValue = if (isCopyPressed) 0.94f else 1f,
                             animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                             label = "sharePreviewCopyCaptionPressScale",
@@ -2901,6 +3029,7 @@ private fun ShareCardPreviewOverlay(
                             modifier = Modifier
                                 .height(styleTabHeightDp + 6.dp)
                                 .graphicsLayer {
+                                    val copyPressScale = copyPressScaleState.value
                                     scaleX = copyPressScale
                                     scaleY = copyPressScale
                                 }
@@ -2930,7 +3059,7 @@ private fun ShareCardPreviewOverlay(
                                         )
                                         if (formattedCaption.isNotEmpty()) {
                                             clipboardManager.setText(AnnotatedString(formattedCaption))
-                                            tactile.haptic(HapticCue.TICK)
+                                            tactile.haptic(HapticCue.CONFIRM)
                                             isCaptionCopied = true
                                             captionCopiedResetJob?.cancel()
                                             captionCopiedResetJob = overlayScope.launch {
@@ -2973,7 +3102,7 @@ private fun ShareCardPreviewOverlay(
                     }
                     wasSavePressed = isSavePressed
                 }
-                val savePressScale by animateFloatAsState(
+                val savePressScaleState = animateFloatAsState(
                     targetValue = if (isSavePressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                     label = "sharePreviewSavePressScale",
@@ -3021,6 +3150,7 @@ private fun ShareCardPreviewOverlay(
                         .weight(1f)
                         .height(46.dp)
                         .graphicsLayer {
+                            val savePressScale = savePressScaleState.value
                             val combinedScale = savePressScale * saveSuccessBounceScale.value
                             scaleX = combinedScale
                             scaleY = combinedScale
@@ -3086,7 +3216,7 @@ private fun ShareCardPreviewOverlay(
                     }
                     wasShareFriendPressed = isShareFriendPressed
                 }
-                val shareFriendPressScale by animateFloatAsState(
+                val shareFriendPressScaleState = animateFloatAsState(
                     targetValue = if (isShareFriendPressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                     label = "sharePreviewFriendPressScale",
@@ -3098,6 +3228,7 @@ private fun ShareCardPreviewOverlay(
                         .weight(1f)
                         .height(46.dp)
                         .graphicsLayer {
+                            val shareFriendPressScale = shareFriendPressScaleState.value
                             scaleX = shareFriendPressScale
                             scaleY = shareFriendPressScale
                             alpha = if (isSharing) 0.72f else 1f
