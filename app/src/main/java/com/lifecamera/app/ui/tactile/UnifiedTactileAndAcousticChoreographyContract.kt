@@ -226,11 +226,11 @@ data class TactileAcousticDispatchDecision(
 
 /**
  * 全链路触觉与机械声景全域协调、系统静音礼貌与热降级限流纯 Kotlin 契约：
- * - 统一管理 8 类物理交互事件的优先级、通道归属、静音礼貌门控、热降级冷却放大与速度分桶音高/增益；
- * - 严守礼貌铁律：
- *   1. `RINGER_MODE_SILENT` 下 100% 静音且关闭全部非关键事件震动（仅关键快门保留极克制确认微触觉）；
- *   2. `RINGER_MODE_VIBRATE` 下 100% 静音，仅保留克制物理触觉；
- *   3. 勿扰态下 100% 静音且关闭非关键事件震动；通话态下 100% 静音且 100% 关闭震动；
+ * - 统一管理 8 类物理交互事件的优先级、通道归属、热降级冷却放大与速度分桶音高/增益；
+ * - **静音/震动/勿扰单一权威委托**：音频与触觉礼貌门控完全委托 [AudioModeRespectContract.resolveEventPoliteness]：
+ *   1. 通话态下 100% 静音且 100% 关闭震动；媒体音量为 0 时 100% 静音；
+ *   2. 媒体音量 > 0 且非通话态下，在 `NORMAL`/`VIBRATE`/`SILENT`/勿扰模式均按 `USAGE_MEDIA` 正常出声（后台音乐时柔声共处）；
+ *   3. `RINGER_MODE_SILENT` 与勿扰态下关闭全部非关键事件震动，仅关键快门保留极克制确认微触觉；`RINGER_MODE_VIBRATE` 保留克制触觉；
  *   4. `THERMAL_GUARD` 热降级下自动显著拉长高频拨盘/翻卡等事件冷却窗，防线性马达过热与主线程抖动；
  * - 速度映射音高严格收敛在 `[0.88f, 1.15f]`，全面防御 `NaN` / `Infinity` / 负速度 / 负时间戳。
  */
@@ -251,11 +251,11 @@ object UnifiedTactileAndAcousticChoreographyContract {
     /** 速度映射响度增益上限。 */
     const val VELOCITY_GAIN_MAX: Float = 1.0f
 
-    /** 振动模式下的克制物理触觉强度缩放系数。 */
-    const val VIBRATE_MODE_HAPTIC_SCALE: Float = 0.78f
+    /** 振动模式下的克制物理触觉强度缩放系数（与 [AudioModeRespectContract] 保持单一常量对齐）。 */
+    const val VIBRATE_MODE_HAPTIC_SCALE: Float = AudioModeRespectContract.VIBRATE_MODE_HAPTIC_SCALE
 
-    /** 静音/勿扰模式下关键快门释放的极克制确认触觉强度缩放系数。 */
-    const val SILENT_CRITICAL_HAPTIC_SCALE: Float = 0.52f
+    /** 静音/勿扰模式下关键快门释放的极克制确认触觉强度缩放系数（与 [AudioModeRespectContract] 保持单一常量对齐）。 */
+    const val SILENT_CRITICAL_HAPTIC_SCALE: Float = AudioModeRespectContract.SILENT_CRITICAL_HAPTIC_SCALE
 
     /** 系统减弱动效模式下的触觉柔化缩放系数。 */
     const val REDUCED_MOTION_HAPTIC_SCALE: Float = 0.74f
@@ -373,10 +373,11 @@ object UnifiedTactileAndAcousticChoreographyContract {
     }
 
     /**
-     * 依据事件类别与系统礼貌环境规范，评估触觉与声景的输出门控决策快照：
+     * 依据事件类别与系统礼貌环境规范，委托 [AudioModeRespectContract.resolveEventPoliteness] 评估触觉与声景输出策略：
      * - 通话态：100% 静音且 100% 静默触觉（零分配复用常量快照）；
-     * - `RINGER_MODE_SILENT` / 勿扰态：100% 静音且关闭全部非关键事件震动，仅 `SHUTTER_RELEASE` 保留克制确认触觉；
-     * - `RINGER_MODE_VIBRATE`：100% 静音，仅保留克制物理触觉；
+     * - 媒体音量为 0：100% 静音；媒体音量 > 0 且未通话时，按 `USAGE_MEDIA` 统一策略出声；
+     * - `RINGER_MODE_SILENT` / 勿扰态：关闭全部非关键事件震动，仅 `SHUTTER_RELEASE` 保留克制确认触觉；
+     * - `RINGER_MODE_VIBRATE`：保留克制物理触觉；
      * - `THERMAL_GUARD`：自动拉长高频拨盘/翻卡等事件冷却窗并柔化非关键触觉，防马达过热与主线程抖动；
      * - 全面防御 `NaN` / `Infinity` / 负音量等异常输入。
      */
@@ -402,39 +403,29 @@ object UnifiedTactileAndAcousticChoreographyContract {
             mediaVolumeFraction = if (spec.mediaVolumeFraction.isFinite()) spec.mediaVolumeFraction else 0f,
             hapticsEnabledBySystem = spec.hapticsEnabledBySystem,
         )
-        val audioDispatch = AudioModeRespectContract.resolveTactilePolicy(baseAudioEnv)
-
-        val allowAudio = spec.soundEnabledByApp && audioDispatch.playMechanicalSound
+        val politeness = AudioModeRespectContract.resolveEventPoliteness(
+            env = baseAudioEnv,
+            isCriticalHaptic = event.isCriticalHaptic,
+            soundEnabledByApp = spec.soundEnabledByApp,
+            hapticsEnabledByApp = spec.hapticsEnabledByApp,
+        )
 
         val thermalAudioScale = when (spec.renderTier) {
             CraftRenderTier.ULTRA -> 1.0f
             CraftRenderTier.BALANCED -> 0.94f
             CraftRenderTier.THERMAL_GUARD -> if (event.isHighFrequency) 0.80f else 0.92f
         }
-        val audioGain = if (allowAudio) {
+        val audioGain = if (politeness.allowAudio) {
             val combined = AudioModeRespectContract.computeVelocityGainScale(
                 baseGain = event.baseAudioGain * thermalAudioScale,
-                policyGain = audioDispatch.soundGainMultiplier,
+                policyGain = politeness.audioGainMultiplier,
             )
             if (combined.isFinite()) combined.coerceIn(0f, 1f) else 0f
         } else {
             0f
         }
-        val finalAllowAudio = allowAudio && audioGain > 0f
+        val finalAllowAudio = politeness.allowAudio && audioGain > 0f
 
-        val canHardwareHaptic = spec.hapticsEnabledByApp && spec.hapticsEnabledBySystem
-        val allowHapticByPoliteness = when {
-            !canHardwareHaptic -> false
-            spec.ringerMode == SystemRingerMode.SILENT -> event.isCriticalHaptic
-            spec.isDndActive -> event.isCriticalHaptic
-            else -> true
-        }
-
-        val politenessHapticScale = when {
-            spec.ringerMode == SystemRingerMode.SILENT || spec.isDndActive -> SILENT_CRITICAL_HAPTIC_SCALE
-            spec.ringerMode == SystemRingerMode.VIBRATE -> VIBRATE_MODE_HAPTIC_SCALE
-            else -> 1.0f
-        }
         val thermalHapticScale = when (spec.renderTier) {
             CraftRenderTier.ULTRA -> 1.0f
             CraftRenderTier.BALANCED -> if (event.isCriticalHaptic) 0.94f else BALANCED_HAPTIC_SCALE
@@ -446,20 +437,13 @@ object UnifiedTactileAndAcousticChoreographyContract {
         }
         val reducedMotionScale = if (spec.isReducedMotion) REDUCED_MOTION_HAPTIC_SCALE else 1.0f
 
-        val hapticIntensity = if (allowHapticByPoliteness) {
-            val raw = event.baseHapticIntensity * politenessHapticScale * thermalHapticScale * reducedMotionScale
+        val hapticIntensity = if (politeness.allowHaptic) {
+            val raw = event.baseHapticIntensity * politeness.hapticPolitenessScale * thermalHapticScale * reducedMotionScale
             if (raw.isFinite()) raw.coerceIn(0.15f, 1f) else 0f
         } else {
             0f
         }
-        val finalAllowHaptic = allowHapticByPoliteness && hapticIntensity > 0f
-
-        val suppressReason = when {
-            !finalAllowAudio && audioDispatch.suppressReason != null -> audioDispatch.suppressReason
-            !finalAllowHaptic && spec.isDndActive -> REASON_DND_ACTIVE
-            !finalAllowHaptic && spec.ringerMode == SystemRingerMode.SILENT -> REASON_SILENT_MODE
-            else -> null
-        }
+        val finalAllowHaptic = politeness.allowHaptic && hapticIntensity > 0f
 
         return TactileAcousticOutputPolicy(
             allowAudio = finalAllowAudio,
@@ -467,7 +451,7 @@ object UnifiedTactileAndAcousticChoreographyContract {
             allowHaptic = finalAllowHaptic,
             hapticIntensity = hapticIntensity,
             minCooldownMs = minCooldownMs,
-            suppressReason = suppressReason,
+            suppressReason = politeness.suppressReason,
         )
     }
 
