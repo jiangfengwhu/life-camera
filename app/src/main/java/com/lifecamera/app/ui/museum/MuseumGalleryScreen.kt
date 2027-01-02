@@ -271,6 +271,7 @@ internal fun PostcardRackEditorialHeader(
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
                     style = TextStyle(
+                        fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
