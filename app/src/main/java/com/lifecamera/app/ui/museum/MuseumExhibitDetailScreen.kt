@@ -113,6 +113,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -585,6 +586,95 @@ internal fun shouldTriggerDetailSwipeDownPutBack(
         return false
     }
     return totalY > thresholdPx && abs(totalY) > abs(totalX) * DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO
+}
+
+/**
+ * 详情页瞬态轻提示浮标（阳极黑曜石微倒角质感 + 日韩编辑部排版）纯 Kotlin 规格契约。
+ */
+internal object DetailToastPlaqueSpec {
+    const val CORNER_RADIUS_DP: Float = 999f
+    const val OUTER_HORIZONTAL_MARGIN_DP: Float = 24f
+    const val INNER_HORIZONTAL_PADDING_DP: Float = 16f
+    const val INNER_VERTICAL_PADDING_DP: Float = 9f
+    const val BEVEL_STROKE_WIDTH_DP: Float = 0.6f
+    const val SHADOW_ELEVATION_DP: Float = 6f
+    const val FONT_SIZE_SP: Float = 12.5f
+    const val LINE_HEIGHT_SP: Float = 17f
+    const val LETTER_SPACING_SP: Float = 0.4f
+    const val MAX_LINES: Int = 2
+    const val FONT_FEATURE_SETTINGS: String = "tnum"
+
+    val BACKGROUND_COLOR: Color = Color(0xFF211C18).copy(alpha = 0.92f)
+    val BEVEL_TOP_COLOR: Color = Color(0xFFFFF6E8).copy(alpha = 0.24f)
+    val BEVEL_BOTTOM_COLOR: Color = Color(0xFF000000).copy(alpha = 0.42f)
+    val SHADOW_AMBIENT_COLOR: Color = Color(0xFF3A281A).copy(alpha = 0.24f)
+    val SHADOW_SPOT_COLOR: Color = Color(0xFF26180D).copy(alpha = 0.30f)
+    val TEXT_COLOR: Color = Color(0xFFF5EFE6)
+}
+
+/**
+ * 详情页瞬态轻提示阳极黑曜石微倒角浮标：
+ * - 外层留足 24.dp 水平安全边距，防止 360dp 窄屏下长文案贴边；
+ * - 温润深黑曜石底色 + 0.6.dp 垂直方向性微倒角描边（顶暖象牙微光 → 底深炭暗边）+ 克制暖棕柔影；
+ * - 补齐 includeFontPadding=false、0.4.sp 字距、Medium 字重、居中对齐与 tnum 等宽数字特性。
+ */
+@Composable
+internal fun DetailToastPlaque(
+    message: String,
+    modifier: Modifier = Modifier,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+) {
+    val plaqueShape = remember { RoundedCornerShape(DetailToastPlaqueSpec.CORNER_RADIUS_DP.dp) }
+    val bevelBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                DetailToastPlaqueSpec.BEVEL_TOP_COLOR,
+                DetailToastPlaqueSpec.BEVEL_BOTTOM_COLOR,
+            ),
+        )
+    }
+    val textStyle = remember {
+        TextStyle(
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            fontFeatureSettings = DetailToastPlaqueSpec.FONT_FEATURE_SETTINGS,
+        )
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .padding(horizontal = DetailToastPlaqueSpec.OUTER_HORIZONTAL_MARGIN_DP.dp)
+            .shadow(
+                elevation = DetailToastPlaqueSpec.SHADOW_ELEVATION_DP.dp,
+                shape = plaqueShape,
+                ambientColor = DetailToastPlaqueSpec.SHADOW_AMBIENT_COLOR,
+                spotColor = DetailToastPlaqueSpec.SHADOW_SPOT_COLOR,
+            )
+            .clip(plaqueShape)
+            .background(DetailToastPlaqueSpec.BACKGROUND_COLOR)
+            .border(
+                width = DetailToastPlaqueSpec.BEVEL_STROKE_WIDTH_DP.dp,
+                brush = bevelBrush,
+                shape = plaqueShape,
+            )
+            .padding(
+                horizontal = DetailToastPlaqueSpec.INNER_HORIZONTAL_PADDING_DP.dp,
+                vertical = DetailToastPlaqueSpec.INNER_VERTICAL_PADDING_DP.dp,
+            ),
+    ) {
+        Text(
+            text = message,
+            color = DetailToastPlaqueSpec.TEXT_COLOR,
+            fontSize = DetailToastPlaqueSpec.FONT_SIZE_SP.sp,
+            lineHeight = DetailToastPlaqueSpec.LINE_HEIGHT_SP.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = DetailToastPlaqueSpec.LETTER_SPACING_SP.sp,
+            textAlign = TextAlign.Center,
+            maxLines = DetailToastPlaqueSpec.MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            style = textStyle,
+            onTextLayout = onTextLayout,
+        )
+    }
 }
 
 /**
@@ -2614,23 +2704,15 @@ fun MuseumExhibitDetailScreen(
             )
         }
 
-        // 5. 轻提示微胶囊
+        // 5. 轻提示阳极黑曜石微倒角浮标
         if (!toastMessage.isNullOrBlank()) {
-            Box(
+            DetailToastPlaque(
+                message = toastMessage.orEmpty(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 78.dp)
-                    .zIndex(40f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xE61E1B18))
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = toastMessage.orEmpty(),
-                    color = Color(0xFFF5EFE6),
-                    fontSize = 12.5.sp,
-                )
-            }
+                    .zIndex(40f),
+            )
         }
     }
 }
