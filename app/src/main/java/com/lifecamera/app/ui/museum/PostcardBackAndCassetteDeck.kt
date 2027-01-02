@@ -37,13 +37,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -271,7 +274,9 @@ internal fun FomzLetterBackCard(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .imePadding(),
     ) {
         Box(
             modifier = Modifier
@@ -1346,6 +1351,7 @@ internal fun PostcardRackVintageBackCard(
         ).useInstantDeckSnap
     }
     val storyFocusRequester = remember { FocusRequester() }
+    val storyScrollState = rememberScrollState()
     val cardShape = RoundedCornerShape(1.dp)
     val inkBlue = Color(0xFF242D42)
     val letterpressHeaderInk = Color(0xFF766959)
@@ -1354,6 +1360,12 @@ internal fun PostcardRackVintageBackCard(
     LaunchedEffect(isBackEditing) {
         if (isBackEditing) {
             runCatching { storyFocusRequester.requestFocus() }
+        } else if (storyScrollState.value > 0) {
+            if (resolvedInstantDeckSnap) {
+                storyScrollState.scrollTo(0)
+            } else {
+                storyScrollState.animateScrollTo(0)
+            }
         }
     }
 
@@ -1478,11 +1490,14 @@ internal fun PostcardRackVintageBackCard(
                 },
         )
 
-        // 2. 黄金三段式留白构图（零横线，Top ~22% : Writing ~62% : Slim Cassette ~16%）
+        // 2. 黄金三段式留白构图（零横线，全 5 态锁高对齐零跳变）
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .padding(
+                    horizontal = PostcardBackAllStatesLayoutSpec.CARD_HORIZONTAL_PADDING_DP.dp,
+                    vertical = PostcardBackAllStatesLayoutSpec.CARD_VERTICAL_PADDING_DP.dp,
+                ),
         ) {
             // === 顶部信息区（彻底无任何横线，无邮票下方文字胶囊） ===
             Box(
@@ -1490,15 +1505,16 @@ internal fun PostcardRackVintageBackCard(
                     .fillMaxWidth()
                     .heightIn(min = 80.dp),
             ) {
-                // 左侧（约 58% 宽）：活版眉标 POST CARD · NO.01 -> 8dp -> 等宽 tnum 日期 -> 3dp -> 手写体地点
+                // 左侧：活版眉标 POST CARD · NO.01 + ✓ 已存 -> 8dp -> 等宽 tnum 日期 -> 3dp -> 手写体地点
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .fillMaxWidth(0.58f),
+                        .fillMaxWidth(PostcardBackAllStatesLayoutSpec.TOP_LEFT_COLUMN_WIDTH_FRACTION),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = "POST CARD  ·  $serialLine",
@@ -1513,7 +1529,9 @@ internal fun PostcardRackVintageBackCard(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (isStorySaving) {
                             Text(
@@ -1527,6 +1545,7 @@ internal fun PostcardRackVintageBackCard(
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -1767,9 +1786,9 @@ internal fun PostcardRackVintageBackCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(PostcardBackAllStatesLayoutSpec.TOP_TO_STORY_GAP_DP.dp))
 
-            // === 中段书写区（Modifier.weight(1f)，只读态点文字绝不触发编辑） ===
+            // === 中段书写区（Modifier.weight(1f)，只读态点文字绝不触发编辑，编辑态支持垂直滚动防长文遮挡） ===
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1800,9 +1819,10 @@ internal fun PostcardRackVintageBackCard(
                             .clip(storyEditShape)
                             .background(Color(0xFFF6EFE3).copy(alpha = 0.22f))
                             .postcardEditSlotPaperIndent()
+                            .verticalScroll(storyScrollState)
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         decorationBox = { inner ->
-                            Box(modifier = Modifier.fillMaxSize()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 if (storyDraft.isEmpty()) {
                                     Text(
                                         text = "写下这一刻的声音与故事…",
@@ -1838,7 +1858,7 @@ internal fun PostcardRackVintageBackCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(PostcardBackAllStatesLayoutSpec.STORY_TO_SIGNATURE_ROW_GAP_DP.dp))
 
             // === 底部控件带「隐形防误翻保护垫」（顶部及外沿无痕外扩 16.dp 消费擦边轻触，零视觉偏移、不阻挡按键点击与横向拖拽翻面） ===
             Box(
@@ -1863,9 +1883,11 @@ internal fun PostcardRackVintageBackCard(
                     ),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // === 书写区底栏（左下角纯图标 PBR 物理编辑微开关 + 右下角手写体落款 — 像诉） ===
+                    // === 书写区底栏（左下角纯图标 PBR 物理编辑微开关 + 右下角手写体落款 — 像诉，严格锁高 44dp） ===
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(PostcardBackAllStatesLayoutSpec.SIGNATURE_ROW_HEIGHT_DP.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1876,7 +1898,9 @@ internal fun PostcardRackVintageBackCard(
                                 tactile?.haptic(if (isBackEditing) HapticCue.CONFIRM else HapticCue.CLICK)
                                 onToggleBackEditing()
                             },
-                            modifier = Modifier.offset(x = (-5).dp),
+                            modifier = Modifier.offset(
+                                x = (-PostcardBackAllStatesLayoutSpec.EDIT_SWITCH_OPTICAL_LEFT_OFFSET_DP).dp,
+                            ),
                         )
 
                         Text(
@@ -1903,7 +1927,7 @@ internal fun PostcardRackVintageBackCard(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(PostcardBackAllStatesLayoutSpec.SIGNATURE_TO_CASSETTE_GAP_DP.dp))
 
                     // === 底部 46dp 极简 PBR 精密细条磁带 ===
                     PostcardCassetteTapeDeck(
@@ -2126,18 +2150,18 @@ private fun PostcardCassetteTapeDeck(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. 三段式精密工业布局
+        // 2. 三段式精密工业布局（校准左右内边距 8dp 与段间 6dp，确保光学居中且为 360dp 窄屏释放观察窗宽度）
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(PostcardBackAllStatesLayoutSpec.STRIP_SECTION_GAP_DP.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = PostcardBackAllStatesLayoutSpec.STRIP_HORIZONTAL_PADDING_DP.dp),
         ) {
             // === 左侧：38dp 凹槽内嵌 34dp 立体物理圆钮 + 4dp 钻孔微 LED ===
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(PostcardBackAllStatesLayoutSpec.PRIMARY_TO_LED_GAP_DP.dp),
             ) {
                 CassetteStripPrimaryRoundButton(
                     isRecording = isRecording,
@@ -2187,8 +2211,8 @@ private fun PostcardCassetteTapeDeck(
                 }
             }
 
-            // === 中段：24dp 高内陷烟熏亚克力观察窗（双 16dp 旋转微卷轴 + 1.5dp 氧化铁磁带丝 + tnum 时长；窗内一触即录/放、外框防误翻） ===
-            val windowShape = RoundedCornerShape(6.dp)
+            // === 中段：26dp 高内陷烟熏亚克力观察窗（自适应 360dp 窄屏与 1.35× 大字号，卷轴/波形/tnum 时间码光学垂直居中） ===
+            val windowShape = RoundedCornerShape(PostcardBackAllStatesLayoutSpec.WINDOW_CORNER_DP.dp)
             val triggerWindowPrimaryAction: () -> Unit = {
                 val acousticPolicy = resolveCassettePrimaryAcousticPolicy(
                     hasVoiceMemo = hasVoiceMemo,
@@ -2203,10 +2227,10 @@ private fun PostcardCassetteTapeDeck(
                 }
                 handlePrimaryToggle()
             }
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .height(24.dp)
+                    .height(PostcardBackAllStatesLayoutSpec.WINDOW_HEIGHT_DP.dp)
                     .clip(windowShape)
                     .background(Color(0xFF1A1715))
                     .border(
@@ -2236,14 +2260,22 @@ private fun PostcardCassetteTapeDeck(
                         )
                     },
             ) {
+                val windowLayout = PostcardBackAllStatesLayoutSpec.resolveWindowContentLayout(
+                    windowWidthDp = maxWidth.value,
+                )
+                val reelSizeDp = if (windowLayout.usesFullMicroReel) {
+                    PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.dp
+                } else {
+                    windowLayout.reelSizeDp.dp
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(windowLayout.contentGapDp.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 7.dp),
+                        .padding(horizontal = windowLayout.horizontalPaddingDp.dp),
                 ) {
-                    // 左微卷轴 + 深氧化铁磁带丝 + 右微卷轴
+                    // 左微卷轴 + 深氧化铁磁带丝/实时电平脉动 + （宽裕态）右微卷轴
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f),
@@ -2253,7 +2285,7 @@ private fun PostcardCassetteTapeDeck(
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .size(PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.dp)
+                                .size(reelSizeDp)
                                 .graphicsLayer { rotationZ = reelAngleDegProvider() + reelCoastOffsetDeg.value },
                         )
 
@@ -2263,14 +2295,14 @@ private fun PostcardCassetteTapeDeck(
                                 .weight(1f)
                                 .fillMaxHeight(),
                         ) {
-                            // 1.5dp 深氧化铁磁带丝
+                            // 1.5dp 深氧化铁磁带丝（绝对垂直居中）
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(1.5.dp)
                                     .background(Color(0xFF563A2A)),
                             )
-                            // 录/放态微弱实时电平脉动（graphicsLayer 延迟读值，零重组）
+                            // 录/放态微弱实时电平脉动（光学居中对齐磁带丝，graphicsLayer 延迟读值零重组）
                             if (isRecording || isPlaying) {
                                 val vuBarColor = if (isRecording) {
                                     Color(0xFFE0533C).copy(alpha = 0.82f)
@@ -2279,14 +2311,20 @@ private fun PostcardCassetteTapeDeck(
                                 }
                                 Row(
                                     verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                                    modifier = Modifier.height(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        windowLayout.vuBarGapDp.dp,
+                                        Alignment.CenterHorizontally,
+                                    ),
+                                    modifier = Modifier
+                                        .height(PostcardBackAllStatesLayoutSpec.WINDOW_VU_HEIGHT_DP.dp)
+                                        .offset(y = (-PostcardBackAllStatesLayoutSpec.WINDOW_VU_OPTICAL_LIFT_DP).dp),
                                 ) {
-                                    for (barIndex in 0 until 5) {
-                                        val sampleIndex = (barIndex * 14 / 5).coerceIn(0, 13)
+                                    for (barIndex in 0 until windowLayout.vuBarCount) {
+                                        val sampleIndex = (barIndex * 14 / windowLayout.vuBarCount.coerceAtLeast(1))
+                                            .coerceIn(0, 13)
                                         Box(
                                             modifier = Modifier
-                                                .width(1.8.dp)
+                                                .width(PostcardBackAllStatesLayoutSpec.WINDOW_VU_BAR_WIDTH_DP.dp)
                                                 .fillMaxHeight()
                                                 .graphicsLayer {
                                                     val rawSample = vuLevelProvider(sampleIndex)
@@ -2302,24 +2340,27 @@ private fun PostcardCassetteTapeDeck(
                             }
                         }
 
-                        Image(
-                            painter = painterResource(id = R.drawable.pbr_cassette_micro_reel),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .size(PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.dp)
-                                .graphicsLayer {
-                                    rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDegProvider()) +
-                                        reelCoastOffsetDeg.value
-                                },
-                        )
+                        if (windowLayout.showRightReel) {
+                            Image(
+                                painter = painterResource(id = R.drawable.pbr_cassette_micro_reel),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(reelSizeDp)
+                                    .graphicsLayer {
+                                        rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDegProvider()) +
+                                            reelCoastOffsetDeg.value
+                                    },
+                            )
+                        }
                     }
 
-                    // 右侧等宽 tnum 时长读数（录音末段 5 秒无缝切换为暖朱红 -00:05 → -00:01 余量倒计）
+                    // 右侧等宽 tnum 时长读数（显式 lineHeight + includeFontPadding=false 保证绝对光学垂直居中，绝不折行截断）
                     Text(
                         text = timerDisplay.text,
                         color = Color(timerDisplay.textColorArgb),
-                        fontSize = 10.sp,
+                        fontSize = PostcardBackAllStatesLayoutSpec.WINDOW_TIMER_FONT_SIZE_SP.sp,
+                        lineHeight = PostcardBackAllStatesLayoutSpec.WINDOW_TIMER_LINE_HEIGHT_SP.sp,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         style = TextStyle(
@@ -2328,6 +2369,7 @@ private fun PostcardCassetteTapeDeck(
                         ),
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -3666,4 +3708,191 @@ private fun Modifier.bleedHorizontal(
         placeable.placeRelative(x = -startPx, y = 0)
     }
 }
+
+/**
+ * 明信片背面全 5 态枚举（纯 Kotlin，供排版标尺契约与全 5 态回归测试共用）。
+ */
+internal enum class PostcardBackVisualState {
+    /** ① 空白无故事无录音态 */
+    EMPTY,
+    /** ② 只读有故事无录音态 */
+    READ_ONLY_NO_VOICE,
+    /** ③ 编辑中态（含软键盘避让） */
+    EDITING,
+    /** ④ 录音中态 */
+    RECORDING,
+    /** ⑤ 已留声播放态 */
+    HAS_VOICE_PLAYING,
+}
+
+/**
+ * 明信片背面垂直分带锁高快照（纯 Kotlin 不可变数据）：
+ * 全部 5 种状态在相同卡高下共享完全一致的 [storyTopDp]、[storyBottomDp]、[signatureRowTopDp]、[cassetteTopDp]、[cassetteBottomDp]，
+ * 保证状态切换严丝合缝、零上下跳变。
+ */
+internal data class PostcardBackVerticalBandBudget(
+    val state: PostcardBackVisualState,
+    val cardHeightDp: Float,
+    val topInfoTopDp: Float,
+    val topInfoBottomDp: Float,
+    val storyTopDp: Float,
+    val storyBottomDp: Float,
+    val signatureRowTopDp: Float,
+    val signatureRowBottomDp: Float,
+    val cassetteTopDp: Float,
+    val cassetteBottomDp: Float,
+    val bottomBreathingDp: Float,
+) {
+    val cassetteHeightDp: Float get() = cassetteBottomDp - cassetteTopDp
+    val signatureToCassetteGapDp: Float get() = cassetteTopDp - signatureRowBottomDp
+    val storyToSignatureGapDp: Float get() = signatureRowTopDp - storyBottomDp
+}
+
+/**
+ * 细条磁带机烟熏亚克力观察窗窄屏/大字号自适应排版快照（纯 Kotlin 不可变数据）。
+ */
+internal data class CassetteWindowAdaptiveLayout(
+    val reelSizeDp: Float,
+    val usesFullMicroReel: Boolean,
+    val showRightReel: Boolean,
+    val vuBarCount: Int,
+    val vuBarGapDp: Float,
+    val horizontalPaddingDp: Float,
+    val contentGapDp: Float,
+)
+
+/**
+ * R109/130 明信片背面全 5 态排版与细条磁带机间距标尺统一契约（纯 Kotlin，零 Android/Compose 依赖）：
+ * 1. **外边距与呼吸感标尺**：左右 `22.dp` 严格与信笺文本同宽对齐，上下 `18.dp` 保持工整卡纸边呼吸感；
+ *    顶部信息区锁底 `80.dp` -> `18.dp` -> 书写区 -> `8.dp` -> 签名/编辑行锁高 `44.dp` -> `12.dp` -> 细条磁带 `46.dp` -> `18.dp` 底边；
+ * 2. **细条磁带机内部光学居中标尺**：左右内边距 `8.dp`、三段间距 `6.dp`、观察窗高度 `26.dp`、
+ *    时间码 `10.sp / 12.sp` 等宽 `tnum` 与 `includeFontPadding = false`，波形光学中轴对齐磁带丝；
+ * 3. **360dp 窄屏与 1.35× 大字号自适应解算**：根据观察窗实测可用宽度自动切换标准双卷轴 / 紧凑双卷轴 / 单卷轴防挤压态，
+ *    确保卷轴永不变形、波形常驻可读、时间码永不截断折行；
+ * 4. **软键盘避让精细上抬倍率**：与外层条件 `Modifier.imePadding()` 协同，避免双重上推越出顶栏。
+ */
+internal object PostcardBackAllStatesLayoutSpec {
+    // 1. 明信片背面全局外边距与分带标尺（dp）
+    const val CARD_HORIZONTAL_PADDING_DP: Float = 22f
+    const val CARD_VERTICAL_PADDING_DP: Float = 18f
+    const val TOP_INFO_MIN_HEIGHT_DP: Float = 80f
+    const val TOP_LEFT_COLUMN_WIDTH_FRACTION: Float = 0.74f
+    const val TOP_TO_STORY_GAP_DP: Float = 18f
+    const val STORY_TO_SIGNATURE_ROW_GAP_DP: Float = 8f
+    const val SIGNATURE_ROW_HEIGHT_DP: Float = PbrAssetLayoutSpec.EDIT_MICRO_SWITCH_TOUCH_DP.toFloat() // 44f
+    const val EDIT_SWITCH_OPTICAL_LEFT_OFFSET_DP: Float =
+        (PbrAssetLayoutSpec.EDIT_MICRO_SWITCH_TOUCH_DP - PbrAssetLayoutSpec.EDIT_MICRO_SWITCH_VISUAL_DP) * 0.5f // 5f
+    const val SIGNATURE_TO_CASSETTE_GAP_DP: Float = 12f
+    const val CASSETTE_STRIP_HEIGHT_DP: Float = PbrAssetLayoutSpec.CASSETTE_STRIP_HEIGHT_DP.toFloat() // 46f
+
+    // 2. 细条磁带机内部间距与光学居中标尺（dp / sp）
+    const val STRIP_HORIZONTAL_PADDING_DP: Float = 8f
+    const val STRIP_SECTION_GAP_DP: Float = 6f
+    const val PRIMARY_TO_LED_GAP_DP: Float = 5f
+    const val PRIMARY_WELL_SIZE_DP: Float = 38f
+    const val LED_CONTAINER_SIZE_DP: Float = 6f
+    const val RERECORD_WELL_SIZE_DP: Float = 28f
+
+    const val WINDOW_HEIGHT_DP: Float = 26f
+    const val WINDOW_CORNER_DP: Float = 6f
+    const val WINDOW_VU_HEIGHT_DP: Float = 11f
+    const val WINDOW_VU_BAR_WIDTH_DP: Float = 1.8f
+    const val WINDOW_VU_OPTICAL_LIFT_DP: Float = 1.5f
+    const val WINDOW_TIMER_FONT_SIZE_SP: Float = 10f
+    const val WINDOW_TIMER_LINE_HEIGHT_SP: Float = 12f
+
+    // 3. 观察窗自适应窄屏/大字号阈值（dp）
+    const val WINDOW_FULL_DUAL_REEL_MIN_WIDTH_DP: Float = 112f
+    const val WINDOW_COMPACT_DUAL_REEL_MIN_WIDTH_DP: Float = 94f
+
+    // 4. 背面编辑态与 imePadding() 协同的精细上抬倍率与封顶（dp）
+    const val IME_FINE_LIFT_RATIO: Float = 0.14f
+    const val IME_FINE_LIFT_MAX_DP: Float = 96f
+
+    /**
+     * 计算指定卡片总高度下，任意背面状态 [state] 的精确垂直分带坐标（全 5 态严格同高、零跳动）。
+     */
+    fun computeVerticalBandBudget(
+        cardHeightDp: Float,
+        state: PostcardBackVisualState,
+    ): PostcardBackVerticalBandBudget {
+        val safeHeight = if (cardHeightDp.isFinite()) cardHeightDp.coerceAtLeast(260f) else 394f
+        val topInfoTop = CARD_VERTICAL_PADDING_DP
+        val topInfoBottom = topInfoTop + TOP_INFO_MIN_HEIGHT_DP
+        val storyTop = topInfoBottom + TOP_TO_STORY_GAP_DP
+
+        val cassetteBottom = safeHeight - CARD_VERTICAL_PADDING_DP
+        val cassetteTop = cassetteBottom - CASSETTE_STRIP_HEIGHT_DP
+        val signatureRowBottom = cassetteTop - SIGNATURE_TO_CASSETTE_GAP_DP
+        val signatureRowTop = signatureRowBottom - SIGNATURE_ROW_HEIGHT_DP
+        val storyBottom = (signatureRowTop - STORY_TO_SIGNATURE_ROW_GAP_DP).coerceAtLeast(storyTop)
+
+        return PostcardBackVerticalBandBudget(
+            state = state,
+            cardHeightDp = safeHeight,
+            topInfoTopDp = topInfoTop,
+            topInfoBottomDp = topInfoBottom,
+            storyTopDp = storyTop,
+            storyBottomDp = storyBottom,
+            signatureRowTopDp = signatureRowTop,
+            signatureRowBottomDp = signatureRowBottom,
+            cassetteTopDp = cassetteTop,
+            cassetteBottomDp = cassetteBottom,
+            bottomBreathingDp = safeHeight - cassetteBottom,
+        )
+    }
+
+    /**
+     * 计算不同卡宽及是否展示重录键时，细条磁带观察窗的可用宽度（dp）。
+     */
+    fun estimateWindowAvailableWidthDp(
+        cardWidthDp: Float,
+        showReRecordKey: Boolean,
+    ): Float {
+        if (!cardWidthDp.isFinite() || cardWidthDp <= 0f) return 0f
+        val stripWidth = (cardWidthDp - CARD_HORIZONTAL_PADDING_DP * 2f).coerceAtLeast(0f)
+        val innerWidth = (stripWidth - STRIP_HORIZONTAL_PADDING_DP * 2f).coerceAtLeast(0f)
+        val leftGroup = PRIMARY_WELL_SIZE_DP + PRIMARY_TO_LED_GAP_DP + LED_CONTAINER_SIZE_DP
+        val rightGroup = if (showReRecordKey) RERECORD_WELL_SIZE_DP else 0f
+        val sectionGaps = if (showReRecordKey) STRIP_SECTION_GAP_DP * 2f else STRIP_SECTION_GAP_DP
+        return (innerWidth - leftGroup - rightGroup - sectionGaps).coerceAtLeast(0f)
+    }
+
+    /**
+     * 根据烟熏亚克力观察窗可用宽度 [windowWidthDp]，解析无挤压、无截断的卷轴/波形/间距排版配置。
+     */
+    fun resolveWindowContentLayout(windowWidthDp: Float): CassetteWindowAdaptiveLayout {
+        val safeWidth = if (windowWidthDp.isFinite()) windowWidthDp.coerceAtLeast(0f) else 0f
+        return when {
+            safeWidth >= WINDOW_FULL_DUAL_REEL_MIN_WIDTH_DP -> CassetteWindowAdaptiveLayout(
+                reelSizeDp = PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.toFloat(),
+                usesFullMicroReel = true,
+                showRightReel = true,
+                vuBarCount = 5,
+                vuBarGapDp = 2f,
+                horizontalPaddingDp = 6f,
+                contentGapDp = 5f,
+            )
+            safeWidth >= WINDOW_COMPACT_DUAL_REEL_MIN_WIDTH_DP -> CassetteWindowAdaptiveLayout(
+                reelSizeDp = 14f,
+                usesFullMicroReel = false,
+                showRightReel = true,
+                vuBarCount = 4,
+                vuBarGapDp = 1.6f,
+                horizontalPaddingDp = 5f,
+                contentGapDp = 4f,
+            )
+            else -> CassetteWindowAdaptiveLayout(
+                reelSizeDp = 14f,
+                usesFullMicroReel = false,
+                showRightReel = false,
+                vuBarCount = 3,
+                vuBarGapDp = 1.6f,
+                horizontalPaddingDp = 5f,
+                contentGapDp = 4f,
+            )
+        }
+    }
+}
+
 
