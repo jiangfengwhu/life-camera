@@ -17,10 +17,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -127,6 +129,55 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.hypot
+import kotlin.random.Random
+
+/**
+ * 首页长按状态铭牌盲抽会话避重状态：
+ * 跨详情页往返持久化上一次抽中的明信片 ID，避免连续两次抽到同一张旧回忆。
+ */
+internal object SerendipityDrawState {
+    @Volatile
+    var lastSerendipityRecordId: String? = null
+
+    internal fun resetForTests() {
+        lastSerendipityRecordId = null
+    }
+}
+
+/**
+ * 纯 Kotlin 可测加权盲抽旧回忆契约：
+ * - `records.size < 2` 返回 `null`（空架或仅 1 张时不误触盲抽）；
+ * - 优先过滤 `lastPickedId`（若过滤后仍有候选）避免连续抽重；
+ * - 权重规则：基础权重 `1`；含有效语音留声（`voiceMemoPath` 非空）额外 `+3`；
+ *   含背面故事文案（`note` 非空）额外 `+2`；兼有留声与故事权重最高（`6`）。
+ */
+internal fun pickWeightedSerendipityRecord(
+    records: List<MemoryRecord>,
+    lastPickedId: String? = null,
+    random: Random = Random.Default,
+): MemoryRecord? {
+    if (records.size < 2) return null
+    val candidates = if (lastPickedId != null) {
+        records.filter { it.id != lastPickedId }.ifEmpty { records }
+    } else {
+        records
+    }
+    val weights = IntArray(candidates.size) { index ->
+        val record = candidates[index]
+        var weight = 1
+        if (!record.voiceMemoPath.isNullOrBlank()) weight += 3
+        if (record.note.isNotBlank()) weight += 2
+        weight
+    }
+    val totalWeight = weights.sum()
+    if (totalWeight <= 0) return candidates.firstOrNull()
+    var ticket = random.nextInt(totalWeight)
+    for (index in candidates.indices) {
+        ticket -= weights[index]
+        if (ticket < 0) return candidates[index]
+    }
+    return candidates.last()
+}
 
 /**
  * 首页一次性「翻面留声」微引导持久化标记：
@@ -168,12 +219,15 @@ internal object PostcardFlipGuidePrefs {
 /**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PostcardRackEditorialHeader(
     statusCapsuleText: String,
     statusBarTopDp: Dp,
     onStatusCapsuleClick: (() -> Unit)? = null,
+    onStatusCapsuleLongClick: (() -> Unit)? = null,
     statusCapsuleA11y: String = statusCapsuleText,
+    statusCapsuleLongClickLabel: String? = null,
     statusCapsuleTrailingIcon: ImageVector? = null,
     statusCapsuleClickEnabled: Boolean = true,
     tactile: TactileEngine? = null,
@@ -244,11 +298,17 @@ internal fun PostcardRackEditorialHeader(
                                 .semantics {
                                     contentDescription = statusCapsuleA11y
                                 }
-                                .clickable(
+                                .combinedClickable(
                                     enabled = statusCapsuleClickEnabled,
                                     interactionSource = capsuleInteractionSource,
                                     indication = null,
                                     role = Role.Button,
+                                    onLongClickLabel = if (onStatusCapsuleLongClick != null) {
+                                        statusCapsuleLongClickLabel
+                                    } else {
+                                        null
+                                    },
+                                    onLongClick = onStatusCapsuleLongClick,
                                     onClick = onStatusCapsuleClick,
                                 )
                         } else {
@@ -1033,11 +1093,13 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 3. 顶部左对齐编辑衬线抬头（点击状态胶囊可轻柔切面，保持原视频极致克制构图）
+        // 3. 顶部左对齐编辑衬线抬头（短按状态铭牌顺时针旋转 90° 切面；>= 2 张时长按盲抽一张旧回忆）
+        val canSerendipityDraw = memories.size >= 2
         PostcardRackEditorialHeader(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
             statusCapsuleA11y = "$statusCapsuleText，轻触旋转至下一面",
+            statusCapsuleLongClickLabel = if (canSerendipityDraw) "随机重温一张旧回忆" else null,
             tactile = tactile,
             onStatusCapsuleClick = {
                 tactile.haptic(HapticCue.TICK)
@@ -1055,6 +1117,33 @@ fun MuseumGalleryScreen(
                         .coerceIn(0, memories.lastIndex)
                     onCurrentIndexChange(idx)
                 }
+            },
+            onStatusCapsuleLongClick = if (canSerendipityDraw) {
+                {
+                    val picked = pickWeightedSerendipityRecord(
+                        records = memories,
+                        lastPickedId = SerendipityDrawState.lastSerendipityRecordId,
+                    )
+                    if (picked != null) {
+                        SerendipityDrawState.lastSerendipityRecordId = picked.id
+                        if (!hasSeenFlipBackGuide) {
+                            hasSeenFlipBackGuide = true
+                            PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
+                        }
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CONFIRM, volume = 0.78f)
+                        PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
+                        PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
+                        val slotRect = interactiveSlotBoundsProviders[picked.id]?.invoke()
+                        PostcardRackSharedState.capturePullOut(picked.id, slotRect)
+                        val pickedIndex = memories.indexOfFirst { it.id == picked.id }
+                        if (pickedIndex >= 0) {
+                            onCurrentIndexChange(pickedIndex)
+                        }
+                        onSelectExhibit(picked)
+                    }
+                }
+            } else {
+                null
             },
             modifier = Modifier
                 .align(Alignment.TopStart)
