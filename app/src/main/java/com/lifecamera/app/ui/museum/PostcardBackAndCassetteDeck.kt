@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -63,7 +64,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,6 +75,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -765,7 +770,14 @@ internal fun Tp7EmbeddedVoiceRecorder(
     onScrubDeltaMs: (Long) -> Unit,
     modifier: Modifier = Modifier,
     platterAngularVelocity: Float = 0f,
+    isReducedMotion: Boolean? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedReducedMotion = isReducedMotion ?: remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readCassetteSystemAnimatorDurationScale(context),
+        ).isReducedMotion
+    }
     val isRecording = phase == CassetteDeckPhase.RECORDING
     val isPlaying = phase == CassetteDeckPhase.PLAYING
 
@@ -1027,6 +1039,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
+                isReducedMotion = resolvedReducedMotion,
             )
             Tp7PbrHardwareKey(
                 upDrawableRes = R.drawable.pbr_tp7_key_play_up,
@@ -1038,6 +1051,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
+                isReducedMotion = resolvedReducedMotion,
             )
             Tp7PbrHardwareKey(
                 upDrawableRes = R.drawable.pbr_tp7_key_stop_up,
@@ -1049,13 +1063,21 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
+                isReducedMotion = resolvedReducedMotion,
             )
         }
     }
 }
 
+internal val Tp7HardwareKeyCornerRadiusDp: Dp = 6.dp
+internal val Tp7HardwareKeyShape: RoundedCornerShape = RoundedCornerShape(Tp7HardwareKeyCornerRadiusDp)
+private val Tp7HardwareKeyBorderWidthDp: Dp = 1.1.dp
+private val Tp7HardwareKeyBorderInsetDp: Dp = 3.dp
+private const val TP7_KEY_GLOW_ALPHA_SCALE: Float = 0.68f
+private const val TP7_KEY_REDUCED_MOTION_STATIC_GLOW_ALPHA: Float = 0.52f * 0.68f
+
 @Composable
-private fun Tp7PbrHardwareKey(
+internal fun Tp7PbrHardwareKey(
     @DrawableRes upDrawableRes: Int,
     @DrawableRes downDrawableRes: Int,
     isLatched: Boolean,
@@ -1063,33 +1085,47 @@ private fun Tp7PbrHardwareKey(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isReducedMotion: Boolean = false,
+    onKeyComposed: (() -> Unit)? = null,
+    onGraphicsLayerEvaluated: ((scale: Float, depressDp: Dp) -> Unit)? = null,
+    onGlowDrawn: ((glowAlpha: Float) -> Unit)? = null,
 ) {
+    onKeyComposed?.invoke()
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressedOrLatched = isPressed || isLatched
-    val scale by animateFloatAsState(
+    val scaleState: State<Float> = animateFloatAsState(
         targetValue = when {
             isPressed -> 0.955f
             isLatched -> 0.985f
             else -> 1f
         },
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessHigh,
+            )
+        },
         label = "tp7KeyPress",
     )
-    val latchDepressDp by animateDpAsState(
+    val latchDepressDpState: State<Dp> = animateDpAsState(
         targetValue = if (pressedOrLatched) 2.dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = 0.76f,
-            stiffness = 520f,
-        ),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.76f,
+                stiffness = 520f,
+            )
+        },
         label = "tp7KeyLatchDepress",
     )
-    val pulseAlpha = if (isLatched && latchGlowColor.alpha > 0f) {
+    val hasLatchGlow = isLatched && latchGlowColor.alpha > 0f
+    val pulseAlphaState: State<Float>? = if (hasLatchGlow && !isReducedMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "tp7KeyPulse")
-        val animated by infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0.28f,
             targetValue = 0.78f,
             animationSpec = infiniteRepeatable(
@@ -1098,18 +1134,54 @@ private fun Tp7PbrHardwareKey(
             ),
             label = "tp7KeyPulseAlpha",
         )
-        animated
     } else {
-        0f
+        null
     }
-    val keyShape = RoundedCornerShape(6.dp)
 
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = latchDepressDp.toPx()
+                val currentScale = scaleState.value
+                val currentDepressDp = latchDepressDpState.value
+                scaleX = currentScale
+                scaleY = currentScale
+                translationY = currentDepressDp.toPx()
+                onGraphicsLayerEvaluated?.invoke(currentScale, currentDepressDp)
+            }
+            .drawWithCache {
+                val insetPx = Tp7HardwareKeyBorderInsetDp.toPx()
+                val strokeWidthPx = Tp7HardwareKeyBorderWidthDp.toPx()
+                val halfStrokePx = strokeWidthPx * 0.5f
+                val totalInsetPx = insetPx + halfStrokePx
+                val cornerRadiusPx = (Tp7HardwareKeyCornerRadiusDp.toPx() - halfStrokePx).coerceAtLeast(0f)
+                val borderStroke = Stroke(width = strokeWidthPx)
+                val borderCornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+                onDrawWithContent {
+                    drawContent()
+                    if (pressedOrLatched && hasLatchGlow) {
+                        val glowAlpha = if (isReducedMotion) {
+                            TP7_KEY_REDUCED_MOTION_STATIC_GLOW_ALPHA
+                        } else {
+                            (pulseAlphaState?.value ?: 0f) * TP7_KEY_GLOW_ALPHA_SCALE
+                        }
+                        if (glowAlpha > 0.005f) {
+                            val rectWidth = (size.width - totalInsetPx * 2f).coerceAtLeast(0f)
+                            val rectHeight = (size.height - totalInsetPx * 2f).coerceAtLeast(0f)
+                            if (rectWidth > 0f && rectHeight > 0f) {
+                                drawRoundRect(
+                                    color = latchGlowColor.copy(alpha = glowAlpha),
+                                    topLeft = Offset(totalInsetPx, totalInsetPx),
+                                    size = Size(rectWidth, rectHeight),
+                                    cornerRadius = borderCornerRadius,
+                                    style = borderStroke,
+                                )
+                            }
+                            onGlowDrawn?.invoke(glowAlpha)
+                        }
+                    } else {
+                        onGlowDrawn?.invoke(0f)
+                    }
+                }
             }
             .semantics {
                 this.contentDescription = contentDescription
@@ -1128,15 +1200,6 @@ private fun Tp7PbrHardwareKey(
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
         )
-        if (pressedOrLatched && pulseAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 3.dp, vertical = 3.dp)
-                    .clip(keyShape)
-                    .border(1.1.dp, latchGlowColor.copy(alpha = pulseAlpha * 0.68f), keyShape),
-            )
-        }
     }
 }
 
