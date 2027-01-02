@@ -2,6 +2,7 @@ package com.lifecamera.app.ui.camera
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.lifecamera.app.data.CameraFlashMode
 import com.lifecamera.app.data.CameraPreferenceContract
 import com.lifecamera.app.data.CameraSessionInitialState
 import com.lifecamera.app.data.DualPhotoCompositor
@@ -247,6 +249,239 @@ class CameraBindingGenerationGuard {
 }
 
 /**
+ * 三态闪光灯与前摄暖白屏幕补光纯计算契约（支持 JVM 单元测试）：
+ * - 精准映射 [CameraFlashMode] 至 CameraX `ImageCapture.FLASH_MODE_OFF / AUTO / ON`；
+ * - 前置自拍屏幕暖白补光判定：仅当前置镜头（`useFrontCamera == true`）且闪光灯为 `ON`，
+ *   或为 `AUTO` 且处于暗光环境时触发屏幕暖白补光。
+ */
+object CameraFlashStrategyContract {
+    /** 暗光环境照度默认阈值（lux）：低于或等于该值时，前摄 `AUTO` 触发屏幕暖白补光。 */
+    const val DEFAULT_LOW_LIGHT_LUX_THRESHOLD: Float = 25f
+
+    /** 前摄屏幕暖白补光色值（柔和暖白 `#FFF4E0`，避免冷白刺眼）。 */
+    const val WARM_WHITE_SCREEN_FLASH_HEX: Long = 0xFFFFF4E0L
+
+    fun toCameraXFlashMode(mode: CameraFlashMode): Int = when (mode) {
+        CameraFlashMode.OFF -> ImageCapture.FLASH_MODE_OFF
+        CameraFlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
+        CameraFlashMode.ON -> ImageCapture.FLASH_MODE_ON
+    }
+
+    /**
+     * 纯计算前摄屏幕暖白补光触发契约：
+     * - 后置镜头永不触发屏幕补光；
+     * - 前置镜头 + `OFF`：不触发；
+     * - 前置镜头 + `ON`：必定触发；
+     * - 前置镜头 + `AUTO`：仅在 `isLowLight == true`（暗光场景）时触发。
+     */
+    fun shouldTriggerFrontScreenFlash(
+        useFrontCamera: Boolean,
+        flashMode: CameraFlashMode,
+        isLowLight: Boolean = false,
+    ): Boolean {
+        if (!useFrontCamera) return false
+        return when (flashMode) {
+            CameraFlashMode.OFF -> false
+            CameraFlashMode.ON -> true
+            CameraFlashMode.AUTO -> isLowLight
+        }
+    }
+
+    /**
+     * 基于环境光照度（lux）的前摄屏幕暖白补光纯计算重载：
+     * - 对 `null` / `NaN` / `Infinity` 传感器读数安全判定为非暗光，避免误闪刺眼。
+     */
+    fun shouldTriggerFrontScreenFlash(
+        useFrontCamera: Boolean,
+        flashMode: CameraFlashMode,
+        ambientLux: Float?,
+        lowLightLuxThreshold: Float = DEFAULT_LOW_LIGHT_LUX_THRESHOLD,
+    ): Boolean {
+        if (!useFrontCamera) return false
+        val safeThreshold = if (lowLightLuxThreshold.isFinite() && lowLightLuxThreshold >= 0f) {
+            lowLightLuxThreshold
+        } else {
+            DEFAULT_LOW_LIGHT_LUX_THRESHOLD
+        }
+        val isLowLight = ambientLux != null &&
+            ambientLux.isFinite() &&
+            ambientLux >= 0f &&
+            ambientLux <= safeThreshold
+        return shouldTriggerFrontScreenFlash(
+            useFrontCamera = useFrontCamera,
+            flashMode = flashMode,
+            isLowLight = isLowLight,
+        )
+    }
+}
+
+/**
+ * 镜头绑定自动回退与异常恢复状态枚举。
+ */
+enum class CameraRecoveryStatus {
+    HEALTHY,
+    FALLBACK_ACTIVE,
+    UNAVAILABLE,
+    RETRYING,
+}
+
+/**
+ * 结构化相机镜头恢复状态：
+ * - 记录主选镜头、当前实际生效镜头、是否已发生自动回退、重试次数、用户可读中文轻提示与是否允许重试。
+ */
+data class CameraRecoveryState(
+    val status: CameraRecoveryStatus = CameraRecoveryStatus.HEALTHY,
+    val requestedFrontCamera: Boolean = false,
+    val activeFrontCamera: Boolean = false,
+    val didFallbackLens: Boolean = false,
+    val retryCount: Int = 0,
+    val userMessage: String? = null,
+    val failureReason: String? = null,
+    val canRetry: Boolean = false,
+)
+
+/**
+ * 镜头绑定异常自动回退与重试纯 Kotlin 状态机契约（支持 JVM 单元测试）：
+ * - 绑定主选镜头抛出异常或主选镜头不可用时，自动检测并尝试回退绑定另一侧可用镜头（如后摄失败自动切前摄）；
+ * - 产出结构化 [CameraRecoveryState] 含中文轻提示与重试入口标记，杜绝静默黑屏卡死。
+ */
+object CameraLensRecoveryContract {
+    const val FALLBACK_TO_FRONT_MESSAGE: String = "后置镜头暂不可用，已自动切换至前置镜头"
+    const val FALLBACK_TO_BACK_MESSAGE: String = "前置镜头暂不可用，已自动切换至后置镜头"
+    const val UNAVAILABLE_MESSAGE: String = "相机镜头暂时无法连接，轻触重试恢复取景"
+    const val RETRYING_MESSAGE: String = "正在重新连接相机镜头"
+
+    data class LensBindOutcome<T>(
+        val boundValue: T?,
+        val activeFrontCamera: Boolean,
+        val recoveryState: CameraRecoveryState,
+    )
+
+    fun fallbackHintMessage(requestedFront: Boolean, activeFront: Boolean): String =
+        if (!requestedFront && activeFront) {
+            FALLBACK_TO_FRONT_MESSAGE
+        } else {
+            FALLBACK_TO_BACK_MESSAGE
+        }
+
+    fun healthyState(useFrontCamera: Boolean): CameraRecoveryState = CameraRecoveryState(
+        status = CameraRecoveryStatus.HEALTHY,
+        requestedFrontCamera = useFrontCamera,
+        activeFrontCamera = useFrontCamera,
+        didFallbackLens = false,
+        retryCount = 0,
+        userMessage = null,
+        failureReason = null,
+        canRetry = false,
+    )
+
+    fun markRetrying(current: CameraRecoveryState): CameraRecoveryState = current.copy(
+        status = CameraRecoveryStatus.RETRYING,
+        retryCount = (current.retryCount + 1).coerceAtLeast(1),
+        userMessage = RETRYING_MESSAGE,
+        canRetry = false,
+    )
+
+    fun markProviderFailure(
+        requestedFront: Boolean,
+        previousRetryCount: Int = 0,
+        reason: String? = null,
+    ): CameraRecoveryState = CameraRecoveryState(
+        status = CameraRecoveryStatus.UNAVAILABLE,
+        requestedFrontCamera = requestedFront,
+        activeFrontCamera = requestedFront,
+        didFallbackLens = false,
+        retryCount = previousRetryCount.coerceAtLeast(0),
+        userMessage = UNAVAILABLE_MESSAGE,
+        failureReason = reason?.takeIf { it.isNotBlank() },
+        canRetry = true,
+    )
+
+    /**
+     * 执行带自动回退的镜头绑定决策：
+     * 1. 若主选镜头可用，优先绑定主选镜头；成功则返回 `HEALTHY`；
+     * 2. 若主选镜头绑定抛异常或不可用，则自动检测另一侧镜头并尝试回退绑定；
+     * 3. 另一侧绑定成功返回 `FALLBACK_ACTIVE`（携带中文轻提示与 `canRetry = true`）；
+     * 4. 若双侧均无法绑定，返回 `UNAVAILABLE`（携带中文轻提示与 `canRetry = true`），绝不静默卡死。
+     */
+    fun <T> executeBindWithFallback(
+        requestedFront: Boolean,
+        hasBackCamera: Boolean,
+        hasFrontCamera: Boolean,
+        previousRetryCount: Int = 0,
+        tryBindLens: (useFront: Boolean) -> T,
+    ): LensBindOutcome<T> {
+        val safeRetryCount = previousRetryCount.coerceAtLeast(0)
+        val hasRequested = if (requestedFront) hasFrontCamera else hasBackCamera
+        val fallbackFront = !requestedFront
+        val hasFallback = if (fallbackFront) hasFrontCamera else hasBackCamera
+        val neitherReported = !hasBackCamera && !hasFrontCamera
+
+        var primaryFailureReason: String? = null
+
+        // 1. 主选镜头可用（或设备未正确上报 hasCamera 时兜底先试主选镜头）
+        if (hasRequested || neitherReported) {
+            val primaryResult = runCatching { tryBindLens(requestedFront) }
+            if (primaryResult.isSuccess) {
+                return LensBindOutcome(
+                    boundValue = primaryResult.getOrNull(),
+                    activeFrontCamera = requestedFront,
+                    recoveryState = healthyState(requestedFront),
+                )
+            }
+            val err = primaryResult.exceptionOrNull()
+            primaryFailureReason = err?.message?.takeIf { it.isNotBlank() } ?: err?.javaClass?.simpleName
+        } else {
+            primaryFailureReason = "requested_lens_unavailable"
+        }
+
+        // 2. 自动检测并尝试回退至另一侧可用镜头
+        if (hasFallback || neitherReported) {
+            val fallbackResult = runCatching { tryBindLens(fallbackFront) }
+            if (fallbackResult.isSuccess) {
+                return LensBindOutcome(
+                    boundValue = fallbackResult.getOrNull(),
+                    activeFrontCamera = fallbackFront,
+                    recoveryState = CameraRecoveryState(
+                        status = CameraRecoveryStatus.FALLBACK_ACTIVE,
+                        requestedFrontCamera = requestedFront,
+                        activeFrontCamera = fallbackFront,
+                        didFallbackLens = true,
+                        retryCount = safeRetryCount,
+                        userMessage = fallbackHintMessage(requestedFront, fallbackFront),
+                        failureReason = primaryFailureReason,
+                        canRetry = true,
+                    ),
+                )
+            }
+            val fallbackErr = fallbackResult.exceptionOrNull()
+            val fallbackReason = fallbackErr?.message?.takeIf { it.isNotBlank() }
+                ?: fallbackErr?.javaClass?.simpleName
+            primaryFailureReason = listOfNotNull(primaryFailureReason, fallbackReason)
+                .distinct()
+                .joinToString(" | ")
+                .ifBlank { null }
+        }
+
+        // 3. 双侧均绑定失败：结构化 UNAVAILABLE + 可重试入口
+        return LensBindOutcome(
+            boundValue = null,
+            activeFrontCamera = requestedFront,
+            recoveryState = CameraRecoveryState(
+                status = CameraRecoveryStatus.UNAVAILABLE,
+                requestedFrontCamera = requestedFront,
+                activeFrontCamera = requestedFront,
+                didFallbackLens = false,
+                retryCount = safeRetryCount,
+                userMessage = UNAVAILABLE_MESSAGE,
+                failureReason = primaryFailureReason,
+                canRetry = true,
+            ),
+        )
+    }
+}
+
+/**
  * 胶片风格与 LUT 预设（由专业机身电光紫滚轮驱动，跨双形态持久化）。
  */
 enum class FilmStyle(
@@ -293,6 +528,7 @@ enum class FilmStyle(
  */
 class CameraHardwareSession(
     initialHasPermission: Boolean = false,
+    private val flashPreferences: SharedPreferences? = null,
 ) {
     var zoomRatio by mutableFloatStateOf(1f)
         private set
@@ -330,8 +566,13 @@ class CameraHardwareSession(
     var proAspectRatio by mutableStateOf(CameraAspectRatioContract.DEFAULT_PRO_RATIO)
         private set
 
-    var flashEnabled by mutableStateOf(false)
+    /** 三态闪光灯模式（`OFF / AUTO / ON`），跨会话持久化记忆。 */
+    var flashMode by mutableStateOf(CameraPreferenceContract.readFlashMode(flashPreferences))
         private set
+
+    /** 向下兼容既有布尔读取：`AUTO` / `ON` 为 `true`，`OFF` 为 `false`。 */
+    val flashEnabled: Boolean
+        get() = flashMode.isFlashActive
 
     var useFrontCamera by mutableStateOf(false)
         private set
@@ -360,6 +601,10 @@ class CameraHardwareSession(
 
     var hasCameraPermission by mutableStateOf(initialHasPermission)
     var cameraAvailable by mutableStateOf(true)
+        private set
+
+    /** 镜头绑定异常自动回退与重试的结构化恢复状态。 */
+    var recoveryState by mutableStateOf(CameraRecoveryState())
         private set
 
     var captureState by mutableStateOf(CameraCaptureState.IDLE)
@@ -460,6 +705,15 @@ class CameraHardwareSession(
     private var lastDispatchedHwZoom: Float = Float.NaN
     private var lastZoomDispatchAtMs: Long = 0L
     private var lastConcurrentBindFailed: Boolean = false
+    private data class LastBindRequest(
+        val owner: CameraSurfaceOwner,
+        val context: Context,
+        val lifecycleOwner: LifecycleOwner,
+        val previewView: PreviewView,
+        val secondaryPreviewView: PreviewView?,
+    )
+
+    private var lastBindRequest: LastBindRequest? = null
     private var lastKnownCacheDir: File? = null
 
     /**
@@ -716,6 +970,13 @@ class CameraHardwareSession(
             raw = initialState.proAspectRatioId,
             default = CameraAspectRatioContract.DEFAULT_PRO_RATIO,
         )
+        val initialFlashMode = CameraPreferenceContract.parseFlashMode(initialState.flashModeName)
+        if (!CameraPreferenceContract.hasPersistedFlashMode(flashPreferences) ||
+            initialFlashMode != CameraPreferenceContract.DEFAULT_FLASH_MODE
+        ) {
+            flashMode = initialFlashMode
+            applyFlashModeToCapture()
+        }
         resetTransientSessionControls()
     }
 
@@ -910,15 +1171,88 @@ class CameraHardwareSession(
         isCapturingDualStageTwo = false
     }
 
-    fun toggleFlash() {
-        flashEnabled = !flashEnabled
+    /**
+     * 三态闪光灯循环切换（`OFF → AUTO → ON → OFF`），自动持久化至 `SharedPreferences` 并同步至 CameraX `ImageCapture`。
+     */
+    fun cycleFlashMode(): CameraFlashMode {
+        val nextMode = CameraPreferenceContract.cycleFlashMode(flashMode)
+        setFlashMode(nextMode)
+        return flashMode
+    }
+
+    /** 设置指定三态闪光灯模式并持久化记忆。 */
+    @JvmName("updateFlashMode")
+    fun setFlashMode(mode: CameraFlashMode) {
+        if (flashMode == mode) return
+        flashMode = mode
+        CameraPreferenceContract.writeFlashMode(flashPreferences, mode)
         applyFlashModeToCapture()
     }
 
+    /** 向下兼容既有点击入口：按三态循环切换 `OFF → AUTO → ON → OFF`。 */
+    fun toggleFlash() {
+        cycleFlashMode()
+    }
+
+    /** 向下兼容既有布尔开关调用（`true -> ON`，`false -> OFF`）。 */
     fun setFlash(enabled: Boolean) {
-        if (flashEnabled == enabled) return
-        flashEnabled = enabled
-        applyFlashModeToCapture()
+        setFlashMode(CameraFlashMode.fromLegacyBoolean(enabled))
+    }
+
+    /** 暴露当前会话前摄暖白屏幕补光纯计算契约（前置镜头且 `ON` 或暗光 `AUTO` 时返回 `true`）。 */
+    fun shouldTriggerFrontScreenFlash(isLowLight: Boolean = false): Boolean =
+        CameraFlashStrategyContract.shouldTriggerFrontScreenFlash(
+            useFrontCamera = useFrontCamera,
+            flashMode = flashMode,
+            isLowLight = isLowLight,
+        )
+
+    /** 基于环境光照度（lux）的前摄暖白屏幕补光纯计算契约。 */
+    fun shouldTriggerFrontScreenFlash(
+        ambientLux: Float?,
+        lowLightLuxThreshold: Float = CameraFlashStrategyContract.DEFAULT_LOW_LIGHT_LUX_THRESHOLD,
+    ): Boolean = CameraFlashStrategyContract.shouldTriggerFrontScreenFlash(
+        useFrontCamera = useFrontCamera,
+        flashMode = flashMode,
+        ambientLux = ambientLux,
+        lowLightLuxThreshold = lowLightLuxThreshold,
+    )
+
+    /** 当前闪光灯模式映射为 CameraX `ImageCapture.FLASH_MODE_*` 常量。 */
+    fun currentCameraXFlashMode(): Int =
+        CameraFlashStrategyContract.toCameraXFlashMode(flashMode)
+
+    /**
+     * 触发镜头绑定重试入口：
+     * - 当处于 `UNAVAILABLE` 或 `FALLBACK_ACTIVE` 状态时，重新触发最近一次 Surface 绑定；
+     * - 若之前因主选镜头异常回退至另一侧镜头，重试时会优先尝试恢复用户原选镜头；
+     * - 返回 `true` 表示已成功发起重试，`false` 表示无权限或当前无活跃绑定上下文。
+     */
+    fun retryCameraBind(): Boolean {
+        if (!hasCameraPermission) return false
+        val req = lastBindRequest ?: return false
+        if (activeSurfaceOwner != req.owner) return false
+        val previousState = recoveryState
+        recoveryState = CameraLensRecoveryContract.markRetrying(previousState)
+        if (previousState.didFallbackLens) {
+            useFrontCamera = previousState.requestedFrontCamera
+        }
+        bindSurfaceInternal(
+            owner = req.owner,
+            context = req.context,
+            lifecycleOwner = req.lifecycleOwner,
+            previewView = req.previewView,
+            secondaryPreviewView = req.secondaryPreviewView,
+            forceRebind = true,
+        )
+        return true
+    }
+
+    /** 清除可忽略的恢复轻提示（保留底层状态信息）。 */
+    fun dismissRecoveryHint() {
+        if (recoveryState.userMessage != null) {
+            recoveryState = recoveryState.copy(userMessage = null)
+        }
     }
 
     fun toggleLens() {
@@ -1566,12 +1900,39 @@ class CameraHardwareSession(
         previewView: PreviewView,
         secondaryPreviewView: PreviewView? = null,
     ) {
+        bindSurfaceInternal(
+            owner = owner,
+            context = context,
+            lifecycleOwner = lifecycleOwner,
+            previewView = previewView,
+            secondaryPreviewView = secondaryPreviewView,
+            forceRebind = false,
+        )
+    }
+
+    private fun bindSurfaceInternal(
+        owner: CameraSurfaceOwner,
+        context: Context,
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView,
+        secondaryPreviewView: PreviewView?,
+        forceRebind: Boolean,
+    ) {
         if (!hasCameraPermission || activeSurfaceOwner != owner) return
+
+        lastBindRequest = LastBindRequest(
+            owner = owner,
+            context = context,
+            lifecycleOwner = lifecycleOwner,
+            previewView = previewView,
+            secondaryPreviewView = secondaryPreviewView,
+        )
 
         // 若用户在 320ms 延迟释放缓冲窗内快速重新唤出相机，立即取消待释放任务并零延迟复用已绑定会话
         val reentrySpec = cancelPendingRelease()
         val effectiveSecondaryView = if (dualCameraEnabled) secondaryPreviewView else null
-        if (reentrySpec.canReuseBoundSession &&
+        if (!forceRebind &&
+            reentrySpec.canReuseBoundSession &&
             boundOwner == owner &&
             boundCamera != null &&
             boundPreviewViewRef === previewView &&
@@ -1625,7 +1986,7 @@ class CameraHardwareSession(
                     previewView = previewView,
                     secondaryPreviewView = secondaryPreviewView,
                 )
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 cameraAvailable = false
                 boundCamera = null
                 boundSecondaryCamera = null
@@ -1634,6 +1995,11 @@ class CameraHardwareSession(
                 if (boundOwner == owner) {
                     boundOwner = CameraSurfaceOwner.NONE
                 }
+                recoveryState = CameraLensRecoveryContract.markProviderFailure(
+                    requestedFront = useFrontCamera,
+                    previousRetryCount = recoveryState.retryCount,
+                    reason = t.message ?: t::class.simpleName,
+                )
             }
         }, executor)
     }
@@ -1650,6 +2016,7 @@ class CameraHardwareSession(
         if (!bindingGuard.shouldAcceptCallback(token, owner, activeSurfaceOwner)) {
             return
         }
+        val requestedFront = useFrontCamera
         try {
             val hasBackCamera = runCatching {
                 provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
@@ -1657,15 +2024,8 @@ class CameraHardwareSession(
             val hasFrontCamera = runCatching {
                 provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
             }.getOrDefault(false)
-            val primarySelector = when {
-                useFrontCamera && hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                !useFrontCamera && hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
-                hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
-                hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                useFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                else -> CameraSelector.DEFAULT_BACK_CAMERA
-            }
             val captureRotation = targetSurfaceRotation
+            val mappedFlashMode = CameraFlashStrategyContract.toCameraXFlashMode(flashMode)
 
             // 尝试模式 A：CONCURRENT_LIVE 真并发双摄（经 DualCameraResilienceContract 仲裁三态策略）
             if (dualCameraEnabled && secondaryPreviewView != null) {
@@ -1703,9 +2063,7 @@ class CameraHardwareSession(
                             .setResolutionSelector(resSelector)
                             .setTargetRotation(captureRotation)
                             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                            .setFlashMode(
-                                if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF,
-                            )
+                            .setFlashMode(mappedFlashMode)
                             .build()
 
                         val secondaryPreview = Preview.Builder()
@@ -1759,6 +2117,7 @@ class CameraHardwareSession(
                             lastConcurrentBindFailed = false
                             dualCaptureCapability = DualCaptureCapability.CONCURRENT_LIVE
                             dualCaptureMode = DualCaptureMode.HARDWARE_CONCURRENT
+                            recoveryState = CameraLensRecoveryContract.healthyState(useFrontCamera)
                             applyBoundCameraCapabilities(pCam)
                             true
                         } else {
@@ -1787,31 +2146,57 @@ class CameraHardwareSession(
                 secondaryImageCapture = null
             }
 
-            // 单路主摄绑定（普通模式、DUAL_STAGE_SMART_CAPTURE 降级取景期与 SINGLE_FALLBACK 单摄兜底）
-            val preview = Preview.Builder().build().also {
-                it.surfaceProvider = previewView.surfaceProvider
+            // 单路主摄绑定（接入 CameraLensRecoveryContract：主选镜头异常自动回退另一侧可用镜头）
+            val outcome = CameraLensRecoveryContract.executeBindWithFallback(
+                requestedFront = requestedFront,
+                hasBackCamera = hasBackCamera,
+                hasFrontCamera = hasFrontCamera,
+                previousRetryCount = recoveryState.retryCount,
+            ) { targetFront ->
+                val selector = if (targetFront) {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                }
+                val preview = Preview.Builder().build().also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
+                val capture = ImageCapture.Builder()
+                    .setTargetRotation(captureRotation)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setFlashMode(mappedFlashMode)
+                    .build()
+                provider.unbindAll()
+                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                cam to capture
             }
-            val capture = ImageCapture.Builder()
-                .setTargetRotation(captureRotation)
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setFlashMode(
-                    if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                )
-                .build()
 
-            provider.unbindAll()
-            val cam = provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, capture)
-            boundProvider = provider
-            boundCamera = cam
-            boundPreviewViewRef = previewView
-            boundSecondaryPreviewViewRef = null
-            boundUseFrontCamera = useFrontCamera
-            boundDualCameraEnabled = dualCameraEnabled
-            imageCapture = capture
-            boundOwner = owner
-            cameraAvailable = true
-            applyBoundCameraCapabilities(cam)
-        } catch (_: Throwable) {
+            recoveryState = outcome.recoveryState
+            val boundPair = outcome.boundValue
+            if (boundPair != null) {
+                val (cam, capture) = boundPair
+                useFrontCamera = outcome.activeFrontCamera
+                boundProvider = provider
+                boundCamera = cam
+                boundPreviewViewRef = previewView
+                boundSecondaryPreviewViewRef = null
+                boundUseFrontCamera = outcome.activeFrontCamera
+                boundDualCameraEnabled = dualCameraEnabled
+                imageCapture = capture
+                boundOwner = owner
+                cameraAvailable = true
+                applyBoundCameraCapabilities(cam)
+            } else {
+                cameraAvailable = false
+                boundCamera = null
+                boundSecondaryCamera = null
+                imageCapture = null
+                secondaryImageCapture = null
+                if (boundOwner == owner) {
+                    boundOwner = CameraSurfaceOwner.NONE
+                }
+            }
+        } catch (t: Throwable) {
             cameraAvailable = false
             boundCamera = null
             boundSecondaryCamera = null
@@ -1820,6 +2205,11 @@ class CameraHardwareSession(
             if (boundOwner == owner) {
                 boundOwner = CameraSurfaceOwner.NONE
             }
+            recoveryState = CameraLensRecoveryContract.markProviderFailure(
+                requestedFront = requestedFront,
+                previousRetryCount = recoveryState.retryCount,
+                reason = t.message ?: t::class.simpleName,
+            )
         }
     }
 
@@ -1920,6 +2310,7 @@ class CameraHardwareSession(
         boundSecondaryCamera = null
         boundPreviewViewRef = null
         boundSecondaryPreviewViewRef = null
+        lastBindRequest = null
         imageCapture = null
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
@@ -2266,11 +2657,7 @@ class CameraHardwareSession(
     }
 
     private fun applyFlashModeToCapture() {
-        imageCapture?.flashMode = if (flashEnabled) {
-            ImageCapture.FLASH_MODE_ON
-        } else {
-            ImageCapture.FLASH_MODE_OFF
-        }
+        imageCapture?.flashMode = CameraFlashStrategyContract.toCameraXFlashMode(flashMode)
     }
 
     companion object {
@@ -2298,6 +2685,9 @@ fun rememberCameraHardwareSession(context: Context): CameraHardwareSession {
     return remember {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        CameraHardwareSession(initialHasPermission = granted)
+        CameraHardwareSession(
+            initialHasPermission = granted,
+            flashPreferences = CameraPreferenceContract.getCameraPreferences(context),
+        )
     }
 }

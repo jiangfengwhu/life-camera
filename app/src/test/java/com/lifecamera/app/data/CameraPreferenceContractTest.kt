@@ -154,6 +154,54 @@ class CameraPreferenceContractTest {
     }
 
     @Test
+    fun flashModeTriStateCycleSanitizationAndSharedPreferencesPersistence() {
+        // 1. 三态循环顺序：OFF -> AUTO -> ON -> OFF
+        assertEquals(CameraFlashMode.AUTO, contract.cycleFlashMode(CameraFlashMode.OFF))
+        assertEquals(CameraFlashMode.ON, contract.cycleFlashMode(CameraFlashMode.AUTO))
+        assertEquals(CameraFlashMode.OFF, contract.cycleFlashMode(CameraFlashMode.ON))
+
+        // 2. 大小写、空白与遗留布尔字符串解析及异常值兜底
+        assertEquals(CameraFlashMode.AUTO, contract.parseFlashMode("  auto  "))
+        assertEquals(CameraFlashMode.ON, contract.parseFlashMode("true"))
+        assertEquals(CameraFlashMode.OFF, contract.parseFlashMode("false"))
+        assertEquals(CameraFlashMode.OFF, contract.parseFlashMode("CORRUPTED\u0000"))
+        assertEquals(CameraFlashMode.AUTO, contract.parseFlashMode("", defaultMode = CameraFlashMode.AUTO))
+
+        // 3. SharedPreferences 读写持久化与遗留布尔键同步
+        val prefs = InMemoryPrefs()
+        assertFalse(contract.hasPersistedFlashMode(prefs))
+        assertEquals(CameraFlashMode.OFF, contract.readFlashMode(prefs))
+        assertFalse(contract.readLegacyFlashEnabled(prefs))
+
+        assertTrue(contract.writeFlashMode(prefs, CameraFlashMode.AUTO))
+        assertTrue(contract.hasPersistedFlashMode(prefs))
+        assertEquals(CameraFlashMode.AUTO, contract.readFlashMode(prefs))
+        assertTrue(contract.readLegacyFlashEnabled(prefs))
+
+        assertTrue(contract.writeFlashMode(prefs, CameraFlashMode.ON))
+        assertEquals(CameraFlashMode.ON, contract.readFlashMode(prefs))
+        assertTrue(contract.readLegacyFlashEnabled(prefs))
+
+        assertTrue(contract.writeLegacyFlashEnabled(prefs, false))
+        assertEquals(CameraFlashMode.OFF, contract.readFlashMode(prefs))
+        assertFalse(contract.readLegacyFlashEnabled(prefs))
+
+        // 4. 仅存在旧版布尔键（无三态字符串键）时无缝向下兼容升级
+        val legacyPrefs = InMemoryPrefs()
+        legacyPrefs.edit().putBoolean(CameraPreferenceContract.KEY_LEGACY_FLASH_ENABLED, true).apply()
+        assertEquals(CameraFlashMode.ON, contract.readFlashMode(legacyPrefs))
+        legacyPrefs.edit().putBoolean(CameraPreferenceContract.KEY_LEGACY_FLASH_ENABLED, false).apply()
+        assertEquals(CameraFlashMode.OFF, contract.readFlashMode(legacyPrefs))
+
+        // 5. CameraPreferenceSnapshot 清洗、变更判重与冷启动初始态透传
+        val base = CameraPreferenceSnapshot(flashModeName = "OFF")
+        assertFalse(contract.hasMeaningfulPreferenceChange(base, base.copy(flashModeName = "  off ")))
+        assertTrue(contract.hasMeaningfulPreferenceChange(base, base.copy(flashModeName = "AUTO")))
+        val initialAuto = contract.resolveNextSessionInitialState(CameraPreferenceSnapshot(flashModeName = " auto "))
+        assertEquals("AUTO", initialAuto.flashModeName)
+    }
+
+    @Test
     fun legacyPersistedStoreJsonWithoutCameraPreferencesDeserializesBackwardCompatibly() {
         val json = Json {
             ignoreUnknownKeys = true
