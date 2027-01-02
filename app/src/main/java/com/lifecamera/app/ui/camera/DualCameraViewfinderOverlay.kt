@@ -1,6 +1,8 @@
 package com.lifecamera.app.ui.camera
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -10,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -33,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -65,6 +71,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +91,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
@@ -101,6 +109,43 @@ private val DualCoolSilverRim = Color(0xFFE6ECF7)
 private val DualCoolSilverMid = Color(0xFF9AA5B8)
 private val DualOpticalInnerSeam = Color(0xFF060609)
 private val DualAnodizedGold = Color(0xFFC8AE7E)
+private const val DUAL_STAGE2_REDUCED_MOTION_PULSE_ALPHA = 0.78f
+
+/** 仅用于单测观测组合与绘制/变换帧读值的零开销内部探针；生产环境恒为 null。 */
+internal var dualOverlayComposeProbe: ((String) -> Unit)? = null
+internal var dualOverlayStageTwoPulseProbe: ((Float) -> Unit)? = null
+internal var dualOverlayPipTransformProbe: ((Float, Float, Float) -> Unit)? = null
+
+private fun readDualCameraSystemAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+
+/**
+ * 统一解析双摄取景层的减弱动效策略：
+ * - 显式传入 [isReducedMotionOverride] 时优先采用覆写值；
+ * - 否则融合 `tactile?.reducedMotionEnabled == true` 与系统 `Settings.Global.ANIMATOR_DURATION_SCALE`
+ *   经 [ReducedMotionAdaptationSpec.resolveMotionPolicy] 解析结果，无权限/异常时安全回退 `1f`。
+ */
+@Composable
+internal fun rememberDualCameraReducedMotion(
+    tactile: TactileEngine? = null,
+    isReducedMotionOverride: Boolean? = null,
+): Boolean {
+    if (isReducedMotionOverride != null) return isReducedMotionOverride
+    if (tactile?.reducedMotionEnabled == true) return true
+    val context = LocalContext.current
+    val policy = remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readDualCameraSystemAnimatorDurationScale(context),
+        )
+    }
+    return policy.isReducedMotion
+}
 
 /**
  * 机械美学双矩形叠窗开关按键（支持 Pro 全屏机身与迷你 Pico Cam 极简微型版）：
@@ -267,17 +312,29 @@ internal fun DualSecondaryPreviewContent(
     onSecondaryPreviewReady: (PreviewView) -> Unit,
     modifier: Modifier = Modifier,
     filmRenderEffectProvider: () -> RenderEffect? = { null },
+    isReducedMotion: Boolean? = null,
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "dual_stage2_breath")
-    val stageTwoPulse by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 420, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "dual_stage2_pulse",
+    val composeProbe = dualOverlayComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("dualSecondaryPreview") }
+    }
+    val resolvedReducedMotion = rememberDualCameraReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
     )
+    val stageTwoPulseState: State<Float>? = if (isCapturingStageTwo && !resolvedReducedMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "dual_stage2_breath")
+        infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "dual_stage2_pulse",
+        )
+    } else {
+        null
+    }
 
     Box(
         modifier = modifier
@@ -372,13 +429,14 @@ internal fun DualSecondaryPreviewContent(
                     modifier = Modifier
                         .size(4.5.dp)
                         .clip(CircleShape)
-                        .background(
+                        .drawBehind {
                             if (isCapturingStageTwo) {
-                                DualAmberGlow.copy(alpha = stageTwoPulse)
+                                val pulseAlpha = stageTwoPulseState?.value ?: DUAL_STAGE2_REDUCED_MOTION_PULSE_ALPHA
+                                drawCircle(color = DualAmberGlow.copy(alpha = pulseAlpha))
                             } else {
-                                DualAmberLed
-                            },
-                        ),
+                                drawCircle(color = DualAmberLed)
+                            }
+                        },
                 )
                 if (showSyncLabel) {
                     Text(
@@ -394,12 +452,16 @@ internal fun DualSecondaryPreviewContent(
             }
         }
 
-        // 两段式合拍第 2 阶段琥珀呼吸微光
+        // 两段式合拍第 2 阶段琥珀呼吸微光（减弱动效时停用无限帧唤醒并静态绘制 0.78f 柔和琥珀高亮）
         if (isCapturingStageTwo) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(DualAmberLed.copy(alpha = 0.16f * stageTwoPulse)),
+                    .drawBehind {
+                        val pulseAlpha = stageTwoPulseState?.value ?: DUAL_STAGE2_REDUCED_MOTION_PULSE_ALPHA
+                        dualOverlayStageTwoPulseProbe?.invoke(pulseAlpha)
+                        drawRect(color = DualAmberLed.copy(alpha = 0.16f * pulseAlpha))
+                    },
             )
         }
     }
@@ -437,7 +499,16 @@ internal fun DualSecondaryPipWindow(
     gyroTiltXProvider: () -> Float = { 0f },
     gyroTiltYProvider: () -> Float = { 0f },
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    isReducedMotion: Boolean? = null,
 ) {
+    val composeProbe = dualOverlayComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("dualSecondaryPipWindow") }
+    }
+    val resolvedReducedMotion = rememberDualCameraReducedMotion(
+        tactile = tactile,
+        isReducedMotionOverride = isReducedMotion,
+    )
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val currentCorner = PipCorner.fromPipAnchor(anchor)
@@ -538,28 +609,40 @@ internal fun DualSecondaryPipWindow(
         label = "pip_morph_corner",
     )
 
-    val dragScale by animateFloatAsState(
+    val dragScaleState: State<Float> = animateFloatAsState(
         targetValue = targetElevationScale,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+            )
+        },
         label = "pip_drag_scale",
     )
-    val animatedTiltXDeg by animateFloatAsState(
+    val animatedTiltXDegState: State<Float> = animateFloatAsState(
         targetValue = targetTiltXDeg,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 520f,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = 520f,
+            )
+        },
         label = "pip_drag_tilt_x",
     )
-    val animatedTiltYDeg by animateFloatAsState(
+    val animatedTiltYDegState: State<Float> = animateFloatAsState(
         targetValue = targetTiltYDeg,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 520f,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = 520f,
+            )
+        },
         label = "pip_drag_tilt_y",
     )
 
@@ -655,12 +738,16 @@ internal fun DualSecondaryPipWindow(
             }
             .graphicsLayer {
                 val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgressAnim.value)
+                val dragScale = dragScaleState.value
+                val tiltXDeg = animatedTiltXDegState.value
+                val tiltYDeg = animatedTiltYDegState.value
                 val s = dragScale * swapSpec.scaleDip
                 scaleX = s
                 scaleY = s
-                rotationX = animatedTiltXDeg
-                rotationY = animatedTiltYDeg
+                rotationX = tiltXDeg
+                rotationY = tiltYDeg
                 cameraDistance = 12f * density.density
+                dualOverlayPipTransformProbe?.invoke(dragScale, tiltXDeg, tiltYDeg)
             }
             // 单层柔和硬件阴影（静止 6dp -> 拖拽 14dp），彻底消除叠加假阴影产生的硬边发黑外圈
             .shadow(
@@ -856,6 +943,7 @@ internal fun DualSecondaryPipWindow(
             showSyncLabel = showSyncLabel && shape != DualLayoutShape.CAPSULE,
             onSecondaryPreviewReady = onSecondaryPreviewReady,
             filmRenderEffectProvider = filmRenderEffectProvider,
+            isReducedMotion = resolvedReducedMotion,
         )
 
         // drawWithCache 零每帧分配绘制：光学镜面掠射微光（<= 0.07f）+ 内层深暗装配缝 + 外层阳极钛灰 CNC 微倒角框
