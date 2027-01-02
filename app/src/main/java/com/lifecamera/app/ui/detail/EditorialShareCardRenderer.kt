@@ -144,6 +144,40 @@ object EditorialShareCardRenderer {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
     }
 
+    /** 无语音纯照片晒图卡底栏左侧无 EXIF 时的回落摄影志微标文案。 */
+    internal const val SHARE_CARD_FOOTER_ARCHIVE_FALLBACK: String = "XIANGSU · ARCHIVE"
+
+    /**
+     * 格式化底栏左侧紧凑 EXIF 摄影志微标（最多取前 2 项真实光学参数，如 `35mm · f/1.8`），
+     * 绝不回退分辨率、绝不伪造占位；无有效光学参数时返回 `null`。
+     */
+    internal fun formatCompactFooterExifSummary(exifSnapshot: PhotoExifSnapshot?): String? {
+        if (exifSnapshot == null) return null
+        val focal = PhotoExifContract.sanitizeColophonFocalLength(exifSnapshot.focalLengthMm)
+        val parts = listOfNotNull(
+            focal,
+            sanitizeDarkroomExifToken(exifSnapshot.aperture),
+            sanitizeDarkroomExifToken(exifSnapshot.shutterSpeed),
+            sanitizeDarkroomExifToken(exifSnapshot.iso),
+        ).take(2)
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
+    }
+
+    /**
+     * 解析晒图卡底栏左侧文案：
+     * - 有语音留声（`hasVoiceMemo == true`）时由左侧 `SIDE A` 迷你卡带条占据，返回 `null`；
+     * - 无语音纯照片（`hasVoiceMemo == false`）时，优先返回清洗后的紧凑 EXIF 摘要（如 `35mm · f/1.8`），
+     *   若无有效 EXIF 则回落为 `"XIANGSU · ARCHIVE"`，与底栏右侧 `"— 像诉"` 形成对称画册底栏收口。
+     */
+    fun resolveShareCardFooterLeftText(
+        hasVoiceMemo: Boolean,
+        exifSummary: String?,
+    ): String? {
+        if (hasVoiceMemo) return null
+        val cleaned = exifSummary?.trim()?.takeIf { it.isNotEmpty() }
+        return cleaned ?: SHARE_CARD_FOOTER_ARCHIVE_FALLBACK
+    }
+
     private fun sanitizeDarkroomExifToken(raw: String?): String? {
         val cleaned = raw?.trim()?.trim('·')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val lower = cleaned.lowercase(java.util.Locale.US)
@@ -865,7 +899,37 @@ object EditorialShareCardRenderer {
             letterSpacing = 0.08f
             textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText("— 像诉", editorialRight, footerBaselineY - 14f, signaturePaint)
+        val signatureLabel = "— 像诉"
+        val signatureReservedWidth = signaturePaint.measureText(signatureLabel) + 32f
+        canvas.drawText(signatureLabel, editorialRight, footerBaselineY - 14f, signaturePaint)
+
+        // 无语音纯照片时，底栏左侧渲染极克制等宽摄影志微标（紧凑 EXIF 或 XIANGSU · ARCHIVE），与右侧落款对称收口
+        val footerLeftText = resolveShareCardFooterLeftText(
+            hasVoiceMemo = showCassetteStrip,
+            exifSummary = formatCompactFooterExifSummary(exifSnapshot),
+        )
+        if (!footerLeftText.isNullOrBlank()) {
+            val footerLeftPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = if (isDarkroom) {
+                    Color.argb((255 * 0.80f).roundToInt(), 0xCB, 0xB8, 0x98)
+                } else {
+                    Color.argb((255 * 0.78f).roundToInt(), 0x6E, 0x5E, 0x4E)
+                }
+                textSize = 20.5f
+                typeface = monoTypeface
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.08f
+                textAlign = Paint.Align.LEFT
+            }
+            val availableFooterLeftWidth = (editorialWidth - signatureReservedWidth).coerceAtLeast(120f)
+            val ellipsizedFooterLeft = TextUtils.ellipsize(
+                footerLeftText,
+                footerLeftPaint,
+                availableFooterLeftWidth,
+                TextUtils.TruncateAt.END,
+            ).toString()
+            canvas.drawText(ellipsizedFooterLeft, editorialLeft, footerBaselineY - 14f, footerLeftPaint)
+        }
 
         return bitmap
     }
