@@ -634,6 +634,158 @@ internal fun resolveSharePreviewCassetteAuditionContentDescription(
     "轻点左下角磁带条试听明信片留声"
 }
 
+/**
+ * 3:4 晒图预览卡空态/排版中校样占位样式快照（纯 Kotlin 数据契约，供 UI 与 JVM 单测共用）。
+ */
+internal data class SharePreviewProofPlaceholderStyle(
+    val eyebrowText: String,
+    val titleText: String,
+    val surfaceColorArgb: Int,
+    val eyebrowColorArgb: Int,
+    val titleColorArgb: Int,
+    val dividerColor: Color,
+    val eyebrowFontSizeSp: Float,
+    val eyebrowLetterSpacingSp: Float,
+    val eyebrowFontFeatureSettings: String,
+    val titleFontSizeSp: Float,
+    val titleLetterSpacingSp: Float,
+    val includeFontPadding: Boolean,
+) {
+    val surfaceColor: Color get() = Color(surfaceColorArgb)
+    val eyebrowColor: Color get() = Color(eyebrowColorArgb)
+    val titleColor: Color get() = Color(titleColorArgb)
+}
+
+/**
+ * 3:4 晒图预览卡空态/排版中三段式居中编辑部校样占位规格契约：
+ * - 顶眉标：`LifeFonts.TechMono`、`9.sp`、`Medium`、`1.8.sp` 字距、`tnum`、`includeFontPadding = false`；
+ * - 极细刊物分隔线：`28.dp × 0.5.dp` 纯 `Box` 绘制，上下各留 `8.dp` 呼吸间距；
+ * - 中文主标：`LifeFonts.DisplaySerif`、`14.5.sp`、`Normal`、`0.6.sp` 字距、`includeFontPadding = false`；
+ * - 双风格色值均满足 WCAG AA `>= 4.5:1` 对比度约束。
+ */
+internal object SharePreviewProofPlaceholderSpec {
+    const val EYEBROW_LOADING_TEXT: String = "EDITORIAL PROOF · RENDERING"
+    const val EYEBROW_UNAVAILABLE_TEXT: String = "EDITORIAL PROOF · UNAVAILABLE"
+    const val TITLE_LOADING_TEXT: String = "正在排版成片…"
+    const val TITLE_UNAVAILABLE_TEXT: String = "预览生成失败"
+
+    const val EYEBROW_FONT_SIZE_SP: Float = 9f
+    const val EYEBROW_LETTER_SPACING_SP: Float = 1.8f
+    const val EYEBROW_FONT_FEATURE_SETTINGS: String = "tnum"
+    const val EYEBROW_MAX_LINES: Int = 1
+
+    const val DIVIDER_WIDTH_DP: Float = 28f
+    const val DIVIDER_HEIGHT_DP: Float = 0.5f
+    const val DIVIDER_VERTICAL_GAP_DP: Float = 8f
+
+    const val TITLE_FONT_SIZE_SP: Float = 14.5f
+    const val TITLE_LETTER_SPACING_SP: Float = 0.6f
+    const val TITLE_MAX_LINES: Int = 1
+    const val INCLUDE_FONT_PADDING: Boolean = false
+
+    const val WARM_COTTON_SURFACE_ARGB: Int = 0xFFF5EFE4.toInt()
+    const val WARM_COTTON_TITLE_ARGB: Int = 0xFF3C3026.toInt()
+    const val WARM_COTTON_EYEBROW_ARGB: Int = 0xFF6B5A49.toInt()
+    const val WARM_COTTON_DIVIDER_ALPHA: Float = 0.16f
+
+    const val DARKROOM_VINYL_SURFACE_ARGB: Int = 0xFF1C1815.toInt()
+    const val DARKROOM_VINYL_TITLE_ARGB: Int = 0xFFEFE5D6.toInt()
+    const val DARKROOM_VINYL_EYEBROW_ARGB: Int = 0xFFCBBBA4.toInt()
+    const val DARKROOM_VINYL_DIVIDER_ALPHA: Float = 0.18f
+
+    const val MIN_WCAG_AA_CONTRAST_RATIO: Double = 4.5
+
+    fun resolve(
+        style: ShareCardStyle,
+        isLoading: Boolean,
+    ): SharePreviewProofPlaceholderStyle {
+        val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
+        return SharePreviewProofPlaceholderStyle(
+            eyebrowText = if (isLoading) EYEBROW_LOADING_TEXT else EYEBROW_UNAVAILABLE_TEXT,
+            titleText = if (isLoading) TITLE_LOADING_TEXT else TITLE_UNAVAILABLE_TEXT,
+            surfaceColorArgb = if (isDarkroom) DARKROOM_VINYL_SURFACE_ARGB else WARM_COTTON_SURFACE_ARGB,
+            eyebrowColorArgb = if (isDarkroom) DARKROOM_VINYL_EYEBROW_ARGB else WARM_COTTON_EYEBROW_ARGB,
+            titleColorArgb = if (isDarkroom) DARKROOM_VINYL_TITLE_ARGB else WARM_COTTON_TITLE_ARGB,
+            dividerColor = if (isDarkroom) {
+                Color(0xFFDFD0BC).copy(alpha = DARKROOM_VINYL_DIVIDER_ALPHA)
+            } else {
+                Color(0xFF3C3026).copy(alpha = WARM_COTTON_DIVIDER_ALPHA)
+            },
+            eyebrowFontSizeSp = EYEBROW_FONT_SIZE_SP,
+            eyebrowLetterSpacingSp = EYEBROW_LETTER_SPACING_SP,
+            eyebrowFontFeatureSettings = EYEBROW_FONT_FEATURE_SETTINGS,
+            titleFontSizeSp = TITLE_FONT_SIZE_SP,
+            titleLetterSpacingSp = TITLE_LETTER_SPACING_SP,
+            includeFontPadding = INCLUDE_FONT_PADDING,
+        )
+    }
+}
+
+/**
+ * 3:4 晒图预览浮层空态/排版中三段式居中编辑部校样占位。
+ */
+@Composable
+internal fun SharePreviewProofPlaceholder(
+    selectedStyle: ShareCardStyle,
+    isLoading: Boolean,
+    modifier: Modifier = Modifier,
+    onEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
+) {
+    val placeholderStyle = remember(selectedStyle, isLoading) {
+        SharePreviewProofPlaceholderSpec.resolve(style = selectedStyle, isLoading = isLoading)
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
+    ) {
+        Text(
+            text = placeholderStyle.eyebrowText,
+            color = placeholderStyle.eyebrowColor,
+            fontFamily = LifeFonts.TechMono,
+            fontSize = placeholderStyle.eyebrowFontSizeSp.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = placeholderStyle.eyebrowLetterSpacingSp.sp,
+            textAlign = TextAlign.Center,
+            maxLines = SharePreviewProofPlaceholderSpec.EYEBROW_MAX_LINES,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                fontFeatureSettings = placeholderStyle.eyebrowFontFeatureSettings,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            onTextLayout = { result -> onEyebrowTextLayout?.invoke(result) },
+        )
+        Spacer(modifier = Modifier.height(SharePreviewProofPlaceholderSpec.DIVIDER_VERTICAL_GAP_DP.dp))
+        Box(
+            modifier = Modifier
+                .width(SharePreviewProofPlaceholderSpec.DIVIDER_WIDTH_DP.dp)
+                .height(SharePreviewProofPlaceholderSpec.DIVIDER_HEIGHT_DP.dp)
+                .background(placeholderStyle.dividerColor),
+        )
+        Spacer(modifier = Modifier.height(SharePreviewProofPlaceholderSpec.DIVIDER_VERTICAL_GAP_DP.dp))
+        Text(
+            text = placeholderStyle.titleText,
+            color = placeholderStyle.titleColor,
+            fontFamily = LifeFonts.DisplaySerif,
+            fontSize = placeholderStyle.titleFontSizeSp.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = placeholderStyle.titleLetterSpacingSp.sp,
+            textAlign = TextAlign.Center,
+            maxLines = SharePreviewProofPlaceholderSpec.TITLE_MAX_LINES,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            onTextLayout = { result -> onTitleTextLayout?.invoke(result) },
+        )
+    }
+}
+
 internal const val DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP: Float = 84f
 internal const val DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO: Float = 1.4f
 internal const val DETAIL_SWIPE_DOWN_MIN_SCALE: Float = 0.96f
@@ -2104,6 +2256,9 @@ fun MuseumExhibitDetailScreen(
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             letterSpacing = 0.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = menuItemTextStyle,
                                         )
                                     },
@@ -2130,6 +2285,9 @@ fun MuseumExhibitDetailScreen(
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             letterSpacing = 0.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = menuItemTextStyle,
                                         )
                                     },
@@ -2154,6 +2312,9 @@ fun MuseumExhibitDetailScreen(
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             letterSpacing = 0.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = menuItemTextStyle,
                                         )
                                     },
@@ -2178,6 +2339,9 @@ fun MuseumExhibitDetailScreen(
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             letterSpacing = 0.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = menuItemTextStyle,
                                         )
                                     },
@@ -2211,6 +2375,9 @@ fun MuseumExhibitDetailScreen(
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             letterSpacing = 0.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = menuItemTextStyle,
                                         )
                                     },
@@ -2823,6 +2990,12 @@ fun MuseumExhibitDetailScreen(
                         color = Color(0xFF3E3024).copy(alpha = 0.52f),
                         fontSize = 11.sp,
                         letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                 }
 
@@ -2844,6 +3017,9 @@ fun MuseumExhibitDetailScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -3228,7 +3404,13 @@ private fun PostcardRackFrontCard(
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
         }
@@ -3364,6 +3546,8 @@ private fun ShareCardPreviewOverlay(
         ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
     ),
     onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onProofEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onProofTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onOverlayComposed: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -3906,15 +4090,11 @@ private fun ShareCardPreviewOverlay(
                                     }
                                 }
                             } else {
-                                Text(
-                                    text = if (isLoading) "正在排版成片…" else "预览生成失败",
-                                    color = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
-                                        Color(0xFFCBBBA4)
-                                    } else {
-                                        Color(0xFF6B5A49)
-                                    },
-                                    fontSize = 12.5.sp,
-                                    letterSpacing = 0.6.sp,
+                                SharePreviewProofPlaceholder(
+                                    selectedStyle = selectedStyle,
+                                    isLoading = isLoading,
+                                    onEyebrowTextLayout = onProofEyebrowTextLayout,
+                                    onTitleTextLayout = onProofTitleTextLayout,
                                 )
                             }
                         }
@@ -4010,6 +4190,9 @@ private fun ShareCardPreviewOverlay(
                                             style = TextStyle(
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             ),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.graphicsLayer {
                                                 translationY = if (isSelected) (-0.5).dp.toPx() else 0f
                                             },
@@ -4053,7 +4236,7 @@ private fun ShareCardPreviewOverlay(
                             height = 38.dp,
                             minWidth = if (hasCompactThreeWayAuxRow) 66.dp else 86.dp,
                             tactile = tactile,
-                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 14.dp),
+                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 8.dp else 14.dp),
                             capTintOverlayProvider = { copyTintOverlayState.value },
                             pressLabel = "sharePreviewCopyCaptionPressScale",
                         ) {
@@ -4065,6 +4248,7 @@ private fun ShareCardPreviewOverlay(
                                 letterSpacing = 0.3.sp,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
@@ -4264,6 +4448,9 @@ private fun ShareCardPreviewOverlay(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
@@ -4305,6 +4492,9 @@ private fun SharePreviewSavePillContent(
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.4.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             style = TextStyle(
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
@@ -4322,6 +4512,7 @@ internal fun ShareCardPreviewOverlayForTest(
     isAuditionPlaying: Boolean = false,
     voiceVideoExportPhase: VoiceVideoExportPhase = VoiceVideoExportPhase.SAVED,
     voiceVideoExportProgress: Float = 1f,
+    isLoading: Boolean = false,
     tactile: TactileEngine,
     motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f),
     onSelectStyle: (ShareCardStyle) -> Unit = {},
@@ -4330,6 +4521,8 @@ internal fun ShareCardPreviewOverlayForTest(
     onToggleVoiceAudition: () -> Unit = {},
     onStopVoiceAudition: () -> Unit = {},
     onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onProofEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onProofTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onOverlayComposed: (() -> Unit)? = null,
     modifier: Modifier = Modifier.fillMaxSize(),
 ) {
@@ -4342,7 +4535,7 @@ internal fun ShareCardPreviewOverlayForTest(
         isAuditionPlaying = isAuditionPlaying,
         voiceVideoExportPhase = voiceVideoExportPhase,
         voiceVideoExportProgress = voiceVideoExportProgress,
-        isLoading = false,
+        isLoading = isLoading,
         isSaving = false,
         isSavedSuccess = false,
         isSharing = false,
@@ -4359,6 +4552,8 @@ internal fun ShareCardPreviewOverlayForTest(
         onStopVoiceAudition = onStopVoiceAudition,
         motionPolicy = motionPolicy,
         onVoiceVideoLabelTextLayout = onVoiceVideoLabelTextLayout,
+        onProofEyebrowTextLayout = onProofEyebrowTextLayout,
+        onProofTitleTextLayout = onProofTitleTextLayout,
         onOverlayComposed = onOverlayComposed,
         modifier = modifier,
     )
