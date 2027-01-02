@@ -123,50 +123,117 @@ object PostcardRackContract {
     const val BASE_ONLY_PITCH_SINE: Float = 0.06f
 
     /**
-     * 对标 `docs/书架.mp4` 实体明信片斜靠镀铬背丝的自然向后仰靠倾角（绕底部支点 `TransformOrigin(0.5f, 1.0f)`）。
-     * 正值使明信片顶部向架体背丝方向自然仰靠，底缘稳妥贴靠前景镀铬挡丝。
+     * 对标 `docs/书架.mp4` 实体明信片斜靠镀铬背丝的自然向后仰靠倾角幅值（12.5°，落在 11.5°~13.0° 区间）。
+     * 绕底部支点 `TransformOrigin(0.5f, 1.0f)` 施加负向 `rotationX`（`-12.5°`）使顶边真实向架体背丝后仰，
+     * 0° 正视呈现清晰肉眼可见的「上窄下宽」4%~6% 梯形收窄，底缘稳妥贴靠前景镀铬挡丝。
      */
-    const val SLOT_CARD_REST_TILT_X_DEG: Float = 10.5f
+    const val SLOT_CARD_REST_TILT_X_DEG: Float = 12.5f
 
-    /** 槽位后仰倾角自适应透视相机距系数（`cameraDistancePx = cardHeightPx * ratio`），保证全屏密度一致且立体后仰清晰自然。 */
-    const val SLOT_CARD_TILT_CAMERA_HEIGHT_RATIO: Float = 2.0f
+    /** 槽位后仰倾角自适应透视相机距系数（实际 `cameraDistancePx = cardHeightPx * ratio`，已扣除 Compose `density` 乘法），确保 0° 顶边自然收窄 4%~6%。 */
+    const val SLOT_CARD_TILT_CAMERA_HEIGHT_RATIO: Float = 4.1f
 
-    /** 350gsm 实体棉纸卡纸侧缘最大挤出深度（dp），在 35°~45° 斜角旋转时清晰显现牛皮/象牙白夹层截面。 */
-    const val SLOT_CARD_SLAB_DEPTH_DP: Float = 6.0f
+    /** 350gsm 实体棉纸卡纸侧缘最大挤出深度（dp），在 35° 斜角旋转经 cos(35°) 投影后清晰显现 3.2~4.2dp 三层牛皮纸芯切面。 */
+    const val SLOT_CARD_SLAB_DEPTH_DP: Float = 7.6f
 
     /** 正面 0° 静止视角下 350gsm 厚卡纸右下自然偏移（dp），避开阴影吞没。 */
-    const val SLOT_CARD_REST_SLAB_OFFSET_X_DP: Float = 2.2f
-    const val SLOT_CARD_REST_SLAB_OFFSET_Y_DP: Float = 2.0f
+    const val SLOT_CARD_REST_SLAB_OFFSET_X_DP: Float = 2.0f
+    const val SLOT_CARD_REST_SLAB_OFFSET_Y_DP: Float = 1.8f
 
-    /** 正面与斜角视角下明信片后仰顶缘受顶光轻扫露出的暖白卡纸斜切厚棱高度（dp）。 */
-    const val SLOT_CARD_TOP_BEVEL_DEPTH_DP: Float = 2.4f
+    /** 正面 0° 与斜角视角下明信片后仰顶缘露出的双棱 350gsm 厚切面高度（2.6dp，落在 2.2~2.8dp 区间）。 */
+    const val SLOT_CARD_TOP_BEVEL_DEPTH_DP: Float = 2.6f
 
     /** 放回架上位置/缩放完全锁定至槽位坐标的进度边界（与交接窗 `0.06f` 对齐，确保末段零双影、零跳变）。 */
     const val PUT_BACK_POSITION_LOCK_PROGRESS: Float = 0.06f
 
-    /** 放回架上前景镀铬挡丝遮挡层开始接入的进度阈值（越过前挡丝顶点并进入槽口后切入卡片前方）。 */
-    const val PUT_BACK_FRONT_WIRE_ENTER_PROGRESS: Float = 0.30f
+    /** 放回架上两段运动学槽口越丝转折点 `T_APEX = 0.58f`（约对应 `p = 0.455f`）。 */
+    const val PUT_BACK_APEX_T: Float = 0.58f
+
+    /** 放回架上前景镀铬挡丝遮挡层开始接入的进度阈值（`p = 0.42` 仍在槽口上方严格为 `0f`，进入 `0.38 -> 0.24` 向下插槽时渐入至 `1f`）。 */
+    const val PUT_BACK_FRONT_WIRE_ENTER_PROGRESS: Float = 0.38f
 
     /** 放回架上前景镀铬挡丝遮挡层达到 100% 实挡的进度阈值。 */
-    const val PUT_BACK_FRONT_WIRE_FULL_PROGRESS: Float = 0.20f
+    const val PUT_BACK_FRONT_WIRE_FULL_PROGRESS: Float = 0.24f
+
+    /** 详情右下角留声胶囊在放回初段提前平滑淡出区间（`p: 0.88 -> 0.65`，避免 `p = 0.42` 缩卡拥挤）。 */
+    const val PUT_BACK_VOICE_CAPSULE_FADE_START_PROGRESS: Float = 0.88f
+    const val PUT_BACK_VOICE_CAPSULE_FADE_END_PROGRESS: Float = 0.65f
+
+    /** 浮卡右上角与底层槽位 100% 同位置同尺寸的留声圆形微标平滑淡入区间（`p: 0.24 -> 0.08`，确保 `p = 0.05 -> 0.00` 零闪现）。 */
+    const val PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_START_PROGRESS: Float = 0.24f
+    const val PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_END_PROGRESS: Float = 0.08f
+
+    /**
+     * 放回架上两段衔接运动学逐帧输出（纯数值，供浮卡、纸芯与悬空阴影 100% 同源驱动）：
+     * - 阶段 A（`t ∈ [0, T_APEX]`）：水平位移与缩放通过 `easeOutCubic` 收敛至目标槽位中心与槽位尺寸，垂直位移抬升至槽口上方悬停点 `slotEntryYPx`；
+     * - 阶段 B（`t ∈ (T_APEX, 1]`）：保持水平与槽宽锁定，垂直位移从 `slotEntryYPx` 严格单调向下滑入 `startOffsetYPx`；
+     * - 阶段 C（`p <= 0.06f`）：严格锁定 `startOffsetXPx / startOffsetYPx / startScale`，零双影交接。
+     */
+    data class PutBackKinematics(
+        val translationXPx: Float,
+        val translationYPx: Float,
+        val scale: Float,
+        val slotEntryYPx: Float,
+        val entryClearancePx: Float,
+    )
 
     /**
      * 计算 3D 书架槽位明信片绕底边支点的自然向后仰靠倾角 `rotationX`（度）：
-     * - 正面朝外时返回 `+SLOT_CARD_REST_TILT_X_DEG`（向中心主轴/背丝后仰）；
-     * - 背面朝外时返回镜像 `-SLOT_CARD_REST_TILT_X_DEG`，保证 360° 旋转透视一致无穿模。
+     * - 正面朝外时返回 `-SLOT_CARD_REST_TILT_X_DEG`（Android/Compose 右手系下负 `rotationX` 使顶边向中心主轴/背丝后仰，呈「上窄下宽」）；
+     * - 背面朝外时返回镜像 `+SLOT_CARD_REST_TILT_X_DEG`，保证 360° 旋转透视一致无穿模。
      */
     fun computeSlotCardRestRotationX(isBackFacing: Boolean): Float {
-        return if (isBackFacing) -SLOT_CARD_REST_TILT_X_DEG else SLOT_CARD_REST_TILT_X_DEG
+        return if (isBackFacing) SLOT_CARD_REST_TILT_X_DEG else -SLOT_CARD_REST_TILT_X_DEG
     }
 
     /**
-     * 计算槽位与详情回架浮卡共用的 `rotationX` 自适应 `cameraDistance`（72px 密度无关单位）：
-     * 当 `cardHeightPx` 变化（槽位小卡 vs 详情大卡）时，顶部透视收窄比 `ratio / (ratio + sin(θ))` 严格恒等，
-     * 保证放回交接瞬间透视梯形 100% 像素级重合。
+     * 计算槽位与详情回架浮卡共用的 `rotationX` 自适应 `cameraDistance`（Compose `graphicsLayer.cameraDistance` 单位）：
+     * - Compose 内部会对 `cameraDistance` 乘以 `72f * density`，因此这里严格除以 `72f * safeDensity`，杜绝重复放大导致近正交扁平化；
+     * - 当 `cardHeightPx` 变化（槽位小卡 vs 详情大卡）时，顶部透视收窄比 `ratio / (ratio + sin(θ))` 严格恒等（约 0.95，即 5% 上窄下宽收窄），
+     *   保证放回交接瞬间透视梯形 100% 像素级重合。
      */
-    fun computeSlotCardTiltCameraDistance(cardHeightPx: Float): Float {
-        if (!cardHeightPx.isFinite() || cardHeightPx <= 1f) return 14f
-        return ((cardHeightPx * SLOT_CARD_TILT_CAMERA_HEIGHT_RATIO) / 72f).coerceIn(10f, 48f)
+    fun computeSlotCardTiltCameraDistance(
+        cardHeightPx: Float,
+        density: Float = 1f,
+    ): Float {
+        if (!cardHeightPx.isFinite() || cardHeightPx <= 1f) return 8.4f
+        val safeDensity = if (density.isFinite() && density > 0.1f) density else 1f
+        return ((cardHeightPx * SLOT_CARD_TILT_CAMERA_HEIGHT_RATIO) / (72f * safeDensity))
+            .coerceIn(4f, 48f)
+    }
+
+    /**
+     * 计算 3D 书架槽位明信片在偏航角 `relativeYawDeg` 下的真实侧视后仰水平斜切系数 `shearK`（`x' = x + shearK * (H - y)`）：
+     * - 根治 Compose 嵌套 `graphicsLayer` 将子层 `rotationX` 压平为 2D 导致 35° 斜视侧边仍竖直平行的缺陷；
+     * - 绕底边锚点（`y = H`）施加水平斜切，底边 100% 严丝合缝贴合镀铬水平底丝，顶边沿 `-sin(tilt) * sin(relativeYaw)` 方向向中心主轴自然斜靠；
+     * - 预先补偿父层 `rotationY` 的 `cos(relativeYaw)` 横向缩放，使 35° 最终屏幕夹角精准落在 `6° ~ 9°`（实测约 `7.2°`）。
+     */
+    fun computeSlotCardYawLeanShearK(
+        relativeYawDeg: Float,
+        tiltDeg: Float = SLOT_CARD_REST_TILT_X_DEG,
+    ): Float {
+        if (!relativeYawDeg.isFinite() || !tiltDeg.isFinite()) return 0f
+        val tiltRad = Math.toRadians(abs(tiltDeg).toDouble())
+        val yawRad = Math.toRadians(relativeYawDeg.toDouble())
+        val cosTilt = cos(tiltRad).toFloat().coerceAtLeast(0.1f)
+        val sinTilt = sin(tiltRad).toFloat()
+        val sinYaw = sin(yawRad).toFloat()
+        val cosYaw = abs(cos(yawRad).toFloat()).coerceAtLeast(0.45f)
+        // 屏幕目标斜率 tan(screenLean) = -sin(tilt) * sin(yaw) / cos(tilt)，除以 cosYaw 补偿父层 rotationY 投影缩短
+        return (-sinTilt * sinYaw / (cosTilt * cosYaw)).coerceIn(-0.42f, 0.42f)
+    }
+
+    /**
+     * 计算 3D 书架槽位明信片在偏航角 `relativeYawDeg` 下最终屏幕侧边相对竖直中轴的后仰夹角（度，正值顶偏右、负值顶偏左）。
+     */
+    fun computeSlotCardScreenLeanDeg(
+        relativeYawDeg: Float,
+        tiltDeg: Float = SLOT_CARD_REST_TILT_X_DEG,
+    ): Float {
+        if (!relativeYawDeg.isFinite() || !tiltDeg.isFinite()) return 0f
+        val yawRad = Math.toRadians(relativeYawDeg.toDouble())
+        val shearK = computeSlotCardYawLeanShearK(relativeYawDeg, tiltDeg)
+        val screenSlope = shearK * abs(cos(yawRad).toFloat())
+        return Math.toDegrees(kotlin.math.atan(screenSlope.toDouble())).toFloat()
     }
 
     /**
@@ -183,24 +250,83 @@ object PostcardRackContract {
     }
 
     /**
-     * 计算放回/抽出过程中的实时后仰倾角 `rotationX`（度）：
+     * 计算放回架上两段衔接运动学坐标与缩放（强制第 1/2/3 行所有槽位必经槽口上方越丝点，再自上而下单调滑入前挡丝后方）：
+     * - `t = 1f - computePutBackPositionProgress(progress) ∈ [0f, 1f]`，`T_APEX = 0.58f`；
+     * - 水平 `tx` 与缩放 `scale` 在 `t ∈ [0, T_APEX]` 内经 `easeOutCubic` 收敛至目标槽位中心与槽位尺寸；
+     * - 垂直 `ty`：阶段 A 抵达槽口上方 `slotEntryY = startOffsetY - entryClearancePx`（第 3 行低槽位叠加 `extraArcPx` 上扬弧）；
+     *   阶段 B（`t ∈ (T_APEX, 1]`）从 `slotEntryY` 经 smoothstep 单调向下滑落至 `startOffsetY`；
+     *   阶段 C（`p <= 0.06f`）严格锁定 `startOffsetY`。
+     */
+    fun computePutBackKinematics(
+        progress: Float,
+        startOffsetXPx: Float,
+        startOffsetYPx: Float,
+        startScale: Float,
+        slotCardHeightPx: Float,
+        density: Float = 1f,
+    ): PutBackKinematics {
+        val safeDensity = if (density.isFinite() && density > 0.1f) density else 1f
+        val safeStartX = if (startOffsetXPx.isFinite()) startOffsetXPx else 0f
+        val safeStartY = if (startOffsetYPx.isFinite()) startOffsetYPx else 0f
+        val safeScale = if (startScale.isFinite()) startScale.coerceIn(0.20f, 1.0f) else 0.46f
+        val safeSlotHeight = if (slotCardHeightPx.isFinite() && slotCardHeightPx > 1f) slotCardHeightPx else 140f * safeDensity
+        val minClearancePx = 32f * safeDensity
+        val maxClearancePx = 46f * safeDensity
+        val entryClearancePx = (safeSlotHeight * 0.28f).coerceIn(minClearancePx, maxClearancePx)
+        val slotEntryYPx = safeStartY - entryClearancePx
+
+        val posP = computePutBackPositionProgress(progress)
+        val t = (1f - posP).coerceIn(0f, 1f)
+
+        // 水平位移 tx 与缩放 scale 在 t ∈ [0, T_APEX] 内经 easeOutCubic 前置对齐至槽位水平中心与槽宽
+        val uAlign = (t / PUT_BACK_APEX_T).coerceIn(0f, 1f)
+        val oneMinusU = 1f - uAlign
+        val alignEased = 1f - oneMinusU * oneMinusU * oneMinusU
+        val tx = safeStartX * alignEased
+        val scale = 1f + (safeScale - 1f) * alignEased
+
+        val ty = if (t <= PUT_BACK_APEX_T) {
+            // 阶段 A：抬升越丝抵达槽口上方 slotEntryY
+            val u = (t / PUT_BACK_APEX_T).coerceIn(0f, 1f)
+            val easedU = u * u * (3f - 2f * u)
+            val extraArcPx = if (safeStartY > 0f) 16f * safeDensity else 0f
+            slotEntryYPx * easedU - extraArcPx * sin(u * Math.PI).toFloat()
+        } else {
+            // 阶段 B：顺倾角自上而下单调滑入前挡丝后方（t == 1f 即 p <= 0.06f 时严格等于 safeStartY）
+            val v = ((t - PUT_BACK_APEX_T) / (1f - PUT_BACK_APEX_T)).coerceIn(0f, 1f)
+            val dropEased = v * v * (3f - 2f * v)
+            slotEntryYPx + entryClearancePx * dropEased
+        }
+
+        return PutBackKinematics(
+            translationXPx = tx,
+            translationYPx = ty,
+            scale = scale,
+            slotEntryYPx = slotEntryYPx,
+            entryClearancePx = entryClearancePx,
+        )
+    }
+
+    /**
+     * 计算放回/抽出过程中的实时后仰倾角 `rotationX`（度，负值使顶边向后仰靠）：
      * - `p = 1.0f`（详情居中正视）：`0f`（端正平视）；
-     * - `p <= 0.14f`（沿倾角顺滑入槽）：完全收敛至 `SLOT_CARD_REST_TILT_X_DEG (+9.5°)`，与底层书架槽位 100% 重合；
-     * - 中段使用 smoothstep 平滑倾转，模拟明信片越过前挡丝后自然仰靠背丝的实体物理手感。
+     * - `p: 0.72 → 0.36` 完成主要后仰倾转，`p <= 0.28f` 完全锁定至 `-SLOT_CARD_REST_TILT_X_DEG`，
+     *   与底层书架槽位 100% 重合。
      */
     fun computePutBackTiltRotationX(progress: Float): Float {
-        if (!progress.isFinite()) return SLOT_CARD_REST_TILT_X_DEG
+        val restTiltX = computeSlotCardRestRotationX(isBackFacing = false)
+        if (!progress.isFinite()) return restTiltX
         val p = progress.coerceIn(0f, 1f)
-        val raw = ((p - 0.14f) / (1f - 0.14f)).coerceIn(0f, 1f)
+        val raw = ((p - 0.28f) / (0.80f - 0.28f)).coerceIn(0f, 1f)
         val smooth = raw * raw * (3f - 2f * raw)
-        return SLOT_CARD_REST_TILT_X_DEG * (1f - smooth)
+        return restTiltX * (1f - smooth)
     }
 
     /**
      * 计算放回/抽出阶段目标槽位前景镀铬挡丝遮挡层透明度（`[0f, 1f]`）：
-     * - `p >= 0.48f`（卡片处于居中态或正起弧越过前挡丝上沿）：返回 `0f`（挡丝在卡片后方）；
-     * - `p <= 0.28f`（卡片沿倾角插入前挡丝后方落槽）：返回 `1f`（前景挡丝 100% 真实压在卡片下半部前方）；
-     * - `0.28f..0.48f` 区间平滑过渡，无闪烁、无穿帮。
+     * - `p >= 0.38f`（含 `p = 0.42` 仍在槽口上方悬停）：严格返回 `0f`（挡丝在卡片后方，绝不拦腰横穿）；
+     * - `p <= 0.24f`（卡片自上而下沿倾角插入前挡丝后方落槽）：返回 `1f`（前景挡丝只压在卡片最下缘前方）；
+     * - `0.24f..0.38f` 区间平滑过渡，无闪烁、无穿帮。
      */
     fun computePutBackFrontWireOverlayAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
@@ -213,15 +339,52 @@ object PostcardRackContract {
     }
 
     /**
-     * 计算放回三段物理轨迹中的「越丝起弧垂直抬升位移」（dp，负值向上）：
+     * 计算放回阶段详情右下角 `0:14` 留声胶囊提前平滑淡出透明度（`p: 0.88 → 0.65` 平滑淡出至 `0f`）：
+     * - 非放回态或 `p >= 0.88f` 返回 `1f`；
+     * - `p <= 0.65f`（含 `p = 0.42` 缩卡越丝期）返回 `0f`，避免缩卡后胶囊显得拥挤。
+     */
+    fun computePutBackVoiceCapsuleAlpha(
+        progress: Float,
+        isReturningToRack: Boolean,
+    ): Float {
+        if (!isReturningToRack) return 1f
+        if (!progress.isFinite()) return 0f
+        val p = progress.coerceIn(0f, 1f)
+        if (p >= PUT_BACK_VOICE_CAPSULE_FADE_START_PROGRESS) return 1f
+        if (p <= PUT_BACK_VOICE_CAPSULE_FADE_END_PROGRESS) return 0f
+        val t = (p - PUT_BACK_VOICE_CAPSULE_FADE_END_PROGRESS) /
+            (PUT_BACK_VOICE_CAPSULE_FADE_START_PROGRESS - PUT_BACK_VOICE_CAPSULE_FADE_END_PROGRESS)
+        return (t * t * (3f - 2f * t)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 计算放回末段浮卡右上角圆形留声微标（与底层槽位 100% 同位置同尺寸）的平滑淡入透明度（`p: 0.24 → 0.08`）：
+     * - 非放回态或 `p >= 0.24f` 返回 `0f`；
+     * - `p <= 0.08f` 返回 `1f`，使 `p = 0.05` 与 `p = 0.00` 交接瞬间像素 100% 一致、零闪现。
+     */
+    fun computePutBackSlotVoiceBadgeAlpha(
+        progress: Float,
+        isReturningToRack: Boolean,
+    ): Float {
+        if (!isReturningToRack) return 0f
+        if (!progress.isFinite()) return 1f
+        val p = progress.coerceIn(0f, 1f)
+        if (p >= PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_START_PROGRESS) return 0f
+        if (p <= PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_END_PROGRESS) return 1f
+        val t = (PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_START_PROGRESS - p) /
+            (PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_START_PROGRESS - PUT_BACK_SLOT_VOICE_BADGE_FADE_IN_END_PROGRESS)
+        return (t * t * (3f - 2f * t)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 计算放回三段物理轨迹中的「越丝起弧垂直抬升位移」（dp，负值向上，保留兼容既有外部调用）：
      * - `p <= 0.06f` 落槽锁定窗严格归零；
-     * - 峰值偏向越丝区间（`p ≈ 0.56f`），清晰呈现「收拢 → 微抬越过前挡丝上沿 → 沿倾角顺滑插入槽位」的三段节奏。
+     * - 峰值偏向越丝区间（`p ≈ 0.56f`）。
      */
     fun computePutBackThreeStageArcOffsetDp(progress: Float, peakLiftDp: Float = 22f): Float {
         if (!progress.isFinite() || !peakLiftDp.isFinite() || peakLiftDp <= 0f) return 0f
         val posP = computePutBackPositionProgress(progress)
         if (posP <= 0f || posP >= 1f) return 0f
-        // 偏峰正弦弧：在 posP ≈ 0.56 附近达到越丝最高点，首尾一阶导数均为 0
         val skewed = posP.pow(0.86f)
         val s = sin(skewed * Math.PI).toFloat().coerceAtLeast(0f)
         return -peakLiftDp * s.pow(1.65f)
