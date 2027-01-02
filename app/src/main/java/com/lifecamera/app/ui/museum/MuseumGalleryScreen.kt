@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -98,12 +99,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.imageLoader
 import coil.request.Disposable
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.R
+import com.lifecamera.app.audio.CassetteAudioController
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -142,6 +147,96 @@ internal object SerendipityDrawState {
     internal fun resetForTests() {
         lastSerendipityRecordId = null
     }
+}
+
+/**
+ * 首页 3D 书架「长按有声明信片 · 原位偷听」动作类型与自动收声原因（纯 Kotlin 契约，支持 JVM 独立单测）。
+ */
+internal enum class RackInlineVoiceActionKind {
+    IGNORE,
+    START_OR_SWITCH,
+    STOP,
+}
+
+internal data class RackInlineVoiceAction(
+    val kind: RackInlineVoiceActionKind,
+    val targetRecordId: String? = null,
+    val voiceMemoPath: String? = null,
+)
+
+internal enum class RackInlineVoiceStopReason {
+    USER_TOGGLE_STOP,
+    RACK_DRAG_OR_ROTATE,
+    OPEN_POSTCARD_DETAIL,
+    OPEN_CAMERA_OR_ALBUM,
+    PLAYBACK_COMPLETED,
+    PLAYBACK_ERROR,
+    LIFECYCLE_BACKGROUND_OR_DISPOSE,
+    RECORD_REMOVED_OR_INVALID,
+}
+
+internal data class RackInlineVoicePreviewState(
+    val playingRecordId: String? = null,
+) {
+    val isPlaying: Boolean
+        get() = playingRecordId != null
+
+    fun isPlayingRecord(recordId: String?): Boolean =
+        recordId != null && playingRecordId == recordId
+
+    fun onPlaybackStarted(recordId: String): RackInlineVoicePreviewState =
+        copy(playingRecordId = recordId)
+
+    fun onStopped(reason: RackInlineVoiceStopReason): RackInlineVoicePreviewState =
+        if (playingRecordId == null) this else IDLE
+
+    companion object {
+        val IDLE: RackInlineVoicePreviewState = RackInlineVoicePreviewState(playingRecordId = null)
+    }
+}
+
+/**
+ * 决策长按 3D 书架明信片槽位后的原位偷听动作：
+ * - 无有效语音（`voiceMemoPath.isNullOrBlank()`）返回 `IGNORE`；
+ * - 长按当前正在原位试听的同一张卡片返回 `STOP`；
+ * - 长按另一张有声明信片或空闲态长按有声卡返回 `START_OR_SWITCH`。
+ */
+internal fun resolveRackLongPressVoiceAction(
+    currentPlayingRecordId: String?,
+    targetRecord: MemoryRecord?,
+): RackInlineVoiceAction {
+    val voicePath = targetRecord?.voiceMemoPath?.trim().orEmpty()
+    if (targetRecord == null || voicePath.isEmpty()) {
+        return RackInlineVoiceAction(kind = RackInlineVoiceActionKind.IGNORE)
+    }
+    return if (currentPlayingRecordId == targetRecord.id) {
+        RackInlineVoiceAction(
+            kind = RackInlineVoiceActionKind.STOP,
+            targetRecordId = targetRecord.id,
+        )
+    } else {
+        RackInlineVoiceAction(
+            kind = RackInlineVoiceActionKind.START_OR_SWITCH,
+            targetRecordId = targetRecord.id,
+            voiceMemoPath = voicePath,
+        )
+    }
+}
+
+/**
+ * 判断外部覆盖层/相机/相册抽屉进入时是否需要立即自动收声防串音。
+ */
+internal fun shouldAutoStopRackInlineVoice(
+    cameraRevealProgress: Float = 0f,
+    albumDrawerFraction: Float = 0f,
+    pullDownOffsetYPx: Float = 0f,
+    dimAmount: Float = 0f,
+): Boolean {
+    val safeCamera = if (cameraRevealProgress.isFinite()) cameraRevealProgress else 0f
+    val safeAlbum = if (albumDrawerFraction.isFinite()) albumDrawerFraction else 0f
+    val safePullDown = if (pullDownOffsetYPx.isFinite()) pullDownOffsetYPx else 0f
+    val safeDim = if (dimAmount.isFinite()) dimAmount else 0f
+    return safeCamera > 0.01f || safeAlbum > 0.01f || safePullDown > 4f || safeDim > 0.01f
 }
 
 /**
@@ -424,6 +519,58 @@ fun MuseumGalleryScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // 3D 书架「长按有声明信片 · 原位偷听」轻量音频控制器与状态机（复用 CassetteAudioController，安全释放零泄漏）
+    val voicePreviewAudioController = remember(context) { CassetteAudioController(context) }
+    var inlineVoiceState by remember { mutableStateOf(RackInlineVoicePreviewState.IDLE) }
+
+    fun stopInlineVoicePreview(reason: RackInlineVoiceStopReason) {
+        if (inlineVoiceState.isPlaying || voicePreviewAudioController.isPlaying) {
+            voicePreviewAudioController.stopPlayback()
+            inlineVoiceState = inlineVoiceState.onStopped(reason)
+        }
+    }
+
+    // 后台/离开页面自动收声并彻底释放音频资源
+    DisposableEffect(lifecycleOwner, voicePreviewAudioController) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                stopInlineVoicePreview(RackInlineVoiceStopReason.LIFECYCLE_BACKGROUND_OR_DISPOSE)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            voicePreviewAudioController.stopAndReleaseAll(commitActiveRecording = false)
+            inlineVoiceState = RackInlineVoicePreviewState.IDLE
+        }
+    }
+
+    // 若当前正在原位试听的明信片被移除或语音已清空，立即自动收声
+    LaunchedEffect(memories, inlineVoiceState.playingRecordId) {
+        val activeId = inlineVoiceState.playingRecordId ?: return@LaunchedEffect
+        val stillValid = memories.any { it.id == activeId && !it.voiceMemoPath.isNullOrBlank() }
+        if (!stillValid) {
+            stopInlineVoicePreview(RackInlineVoiceStopReason.RECORD_REMOVED_OR_INVALID)
+        }
+    }
+
+    // 下拉打开专业相机、上滑打开 Pico Cam 或打开相册抽屉时立即自动收声防串音
+    LaunchedEffect(cameraRevealProgress, albumDrawerFraction) {
+        snapshotFlow {
+            shouldAutoStopRackInlineVoice(
+                cameraRevealProgress = cameraRevealProgress,
+                albumDrawerFraction = albumDrawerFraction,
+                pullDownOffsetYPx = pullDownOffsetYPxProvider(),
+                dimAmount = dimAmountProvider(),
+            )
+        }.collect { shouldStop ->
+            if (shouldStop) {
+                stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_CAMERA_OR_ALBUM)
+            }
+        }
+    }
 
     // 进入首页确保深色状态栏图标（与顶部暖奶油柔雾背景 100% 协调）
     LaunchedEffect(view) {
@@ -734,6 +881,7 @@ fun MuseumGalleryScreen(
 
     val handleSelectPostcard: (MemoryRecord, Rect?) -> Unit = { record, slotRect ->
         slotClickHandledInCurrentGesture = true
+        stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_POSTCARD_DETAIL)
         if (!hasSeenFlipBackGuide) {
             hasSeenFlipBackGuide = true
             PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
@@ -745,6 +893,56 @@ fun MuseumGalleryScreen(
         onSelectExhibit(record)
     }
     val latestHandleSelectPostcard by rememberUpdatedState(handleSelectPostcard)
+
+    val handleLongPressVoiceCard: (MemoryRecord) -> Unit = { record ->
+        // 标记本次手势已被长按消费，防止抬手瞬间触发兜底轻点误开详情页
+        slotClickHandledInCurrentGesture = true
+        val action = resolveRackLongPressVoiceAction(
+            currentPlayingRecordId = inlineVoiceState.playingRecordId,
+            targetRecord = record,
+        )
+        when (action.kind) {
+            RackInlineVoiceActionKind.IGNORE -> Unit
+            RackInlineVoiceActionKind.STOP -> {
+                stopInlineVoicePreview(RackInlineVoiceStopReason.USER_TOGGLE_STOP)
+            }
+            RackInlineVoiceActionKind.START_OR_SWITCH -> {
+                val targetId = action.targetRecordId
+                if (targetId != null) {
+                    voicePreviewAudioController.stopPlayback()
+                    val started = voicePreviewAudioController.startOrResumePlayback(
+                        photoId = targetId,
+                        onCompletion = {
+                            scope.launch {
+                                if (inlineVoiceState.isPlayingRecord(targetId)) {
+                                    inlineVoiceState = inlineVoiceState.onStopped(
+                                        RackInlineVoiceStopReason.PLAYBACK_COMPLETED,
+                                    )
+                                }
+                            }
+                        },
+                        onError = {
+                            scope.launch {
+                                if (inlineVoiceState.isPlayingRecord(targetId)) {
+                                    inlineVoiceState = inlineVoiceState.onStopped(
+                                        RackInlineVoiceStopReason.PLAYBACK_ERROR,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    inlineVoiceState = if (started) {
+                        inlineVoiceState.onPlaybackStarted(targetId)
+                    } else {
+                        RackInlineVoicePreviewState.IDLE
+                    }
+                }
+            }
+        }
+    }
+    val latestStopInlineVoicePreview by rememberUpdatedState<(RackInlineVoiceStopReason) -> Unit>(
+        { reason -> stopInlineVoicePreview(reason) },
+    )
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -977,11 +1175,17 @@ fun MuseumGalleryScreen(
                                         topEdgeCooldownActive = topEdgeCooldownActive,
                                     )
                                     if (activeRoute == RackGestureRoute.RACK_ROTATE_HORIZONTAL) {
+                                        latestStopInlineVoicePreview(RackInlineVoiceStopReason.RACK_DRAG_OR_ROTATE)
                                         rackHapticState.isUserDraggingYaw = true
                                         dragYaw = rackYawAnim.value
                                     } else if (activeRoute == RackGestureRoute.RACK_SCROLL_VERTICAL) {
+                                        latestStopInlineVoicePreview(RackInlineVoiceStopReason.RACK_DRAG_OR_ROTATE)
                                         dragScroll = rackScrollAnim.value
                                         dragOverscroll = rackOverscrollAnim.value
+                                    } else if (activeRoute == RackGestureRoute.PULL_DOWN_ALBUM ||
+                                        activeRoute == RackGestureRoute.PULL_UP_CAMERA
+                                    ) {
+                                        latestStopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_CAMERA_OR_ALBUM)
                                     }
                                 }
 
@@ -1078,6 +1282,8 @@ fun MuseumGalleryScreen(
                 enablePixelDevelop = !motionPolicy.useInstantPixelDevelop,
                 interactive = true,
                 tactile = tactile,
+                playingVoiceRecordId = inlineVoiceState.playingRecordId,
+                reduceMotion = motionPolicy.isReducedMotion,
                 onTierStepPxMeasured = { step ->
                     if (step > 10f) measuredTierStepPx = step
                 },
@@ -1088,6 +1294,7 @@ fun MuseumGalleryScreen(
                         interactiveSlotBoundsProviders.remove(recordId)
                     }
                 },
+                onLongPressVoiceCard = handleLongPressVoiceCard,
                 onSelectPostcard = handleSelectPostcard,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1102,6 +1309,7 @@ fun MuseumGalleryScreen(
             statusCapsuleLongClickLabel = if (canSerendipityDraw) "随机重温一张旧回忆" else null,
             tactile = tactile,
             onStatusCapsuleClick = {
+                stopInlineVoicePreview(RackInlineVoiceStopReason.RACK_DRAG_OR_ROTATE)
                 tactile.haptic(HapticCue.TICK)
                 val nextSide = (frontSideIndex + 1) % PostcardRackContract.SIDES
                 val targetYaw = rackYawAnim.value + 90f
@@ -1120,6 +1328,7 @@ fun MuseumGalleryScreen(
             },
             onStatusCapsuleLongClick = if (canSerendipityDraw) {
                 {
+                    stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_POSTCARD_DETAIL)
                     val picked = pickWeightedSerendipityRecord(
                         records = memories,
                         lastPickedId = SerendipityDrawState.lastSerendipityRecordId,
@@ -1304,6 +1513,7 @@ fun MuseumGalleryScreen(
                     indication = null,
                     role = Role.Button,
                     onClick = {
+                        stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_CAMERA_OR_ALBUM)
                         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.78f)
                         onTriggerPullDownCamera()
                     },
