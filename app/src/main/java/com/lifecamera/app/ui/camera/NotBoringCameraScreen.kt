@@ -22,19 +22,25 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,7 +70,9 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,12 +81,15 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.LocalVolumeShutterDispatcher
+import com.lifecamera.app.VolumeShutterDispatcher
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileAcousticContract
@@ -97,6 +108,7 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -126,26 +138,243 @@ fun NotBoringCameraScreen(
     onCollapseToPico: () -> Unit,
     onPhotoCaptured: (photoFile: File) -> Unit,
     modifier: Modifier = Modifier,
+    isFrontCamera: Boolean = session.useFrontCamera,
+    onToggleLensFacing: () -> Unit = { session.toggleLens() },
+    initialTimerMode: ProSelfTimerMode = ProSelfTimerMode.OFF,
+    initialCountdownRemainingSeconds: Int? = null,
+    volumeShutterDispatcher: VolumeShutterDispatcher = LocalVolumeShutterDispatcher.current,
+    onShutterTriggerOverride: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // 委派给统一共享取景器宿主，确保任何路径进入均遵守零黑帧、零渐隐红线
     val picoAnim = remember { Animatable(1f) }
     val proAnim = remember { Animatable(openProgress.coerceIn(0f, 1f)) }
     LaunchedEffect(openProgress) {
         proAnim.snapTo(openProgress.coerceIn(0f, 1f))
     }
-    DualFormCameraHost(
-        cameraMode = CameraFormMode.PRO_FULLSCREEN,
-        picoOpenAnim = picoAnim,
-        proExpandAnim = proAnim,
-        session = session,
-        memories = emptyList(),
-        tactile = tactile,
-        onClose = onCollapseToPico,
-        onExpandToPro = {},
-        onCollapseToPico = onCollapseToPico,
-        onPhotoCaptured = onPhotoCaptured,
-        modifier = modifier,
-    )
+
+    var timerMode by remember(initialTimerMode) { mutableStateOf(initialTimerMode) }
+    var countdownRemainingSeconds by remember(initialCountdownRemainingSeconds) {
+        mutableStateOf(initialCountdownRemainingSeconds)
+    }
+    var countdownJob by remember { mutableStateOf<Job?>(null) }
+    var lastHapticSecond by remember { mutableStateOf<Int?>(null) }
+
+    val latestOpenProgress by rememberUpdatedState(openProgress)
+    val latestOnToggleLensFacing by rememberUpdatedState(onToggleLensFacing)
+    val latestOnPhotoCaptured by rememberUpdatedState(onPhotoCaptured)
+    val latestOnShutterOverride by rememberUpdatedState(onShutterTriggerOverride)
+
+    fun cancelCountdown(withHaptic: Boolean) {
+        countdownJob?.cancel()
+        countdownJob = null
+        val hadActive = countdownRemainingSeconds != null
+        countdownRemainingSeconds = null
+        lastHapticSecond = null
+        if (withHaptic && hadActive) {
+            tactile.haptic(HapticCue.TICK)
+        }
+    }
+
+    fun triggerImmediateCapture() {
+        val override = latestOnShutterOverride
+        if (override != null) {
+            override.invoke()
+            return
+        }
+        if (session.isCapturing || !session.hasCameraPermission || !session.cameraAvailable) return
+        tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
+        session.takePicture(
+            context = context,
+            scope = scope,
+            onSaved = { file -> latestOnPhotoCaptured(file) },
+            onError = { session.finishCapture() },
+            targetAspectRatio = session.proAspectRatio.ratioFloat,
+            filmStyle = session.currentStyle,
+        )
+    }
+
+    fun handleShutterCommand() {
+        if (session.isCapturing) return
+        when (ProSelfTimerContract.resolveShutterAction(timerMode, countdownRemainingSeconds)) {
+            ProSelfTimerShutterAction.CANCEL_COUNTDOWN -> {
+                cancelCountdown(withHaptic = true)
+            }
+            ProSelfTimerShutterAction.CAPTURE_IMMEDIATELY -> {
+                triggerImmediateCapture()
+            }
+            ProSelfTimerShutterAction.START_COUNTDOWN -> {
+                val sequence = ProSelfTimerContract.computeCountdownSequence(timerMode)
+                if (sequence.isEmpty()) {
+                    triggerImmediateCapture()
+                    return
+                }
+                countdownJob?.cancel()
+                lastHapticSecond = null
+                countdownJob = scope.launch {
+                    try {
+                        for (sec in sequence) {
+                            countdownRemainingSeconds = sec
+                            if (ProSelfTimerContract.shouldTriggerCountdownTickHaptic(sec, lastHapticSecond)) {
+                                lastHapticSecond = sec
+                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.42f)
+                            }
+                            delay(ProSelfTimerContract.COUNTDOWN_TICK_INTERVAL_MS)
+                        }
+                        countdownRemainingSeconds = null
+                        lastHapticSecond = null
+                        countdownJob = null
+                        triggerImmediateCapture()
+                    } finally {
+                        if (countdownJob?.isActive != true) {
+                            countdownRemainingSeconds = null
+                            lastHapticSecond = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(openProgress) {
+        if (openProgress < 0.5f && countdownRemainingSeconds != null) {
+            cancelCountdown(withHaptic = false)
+        }
+    }
+
+    // 绑定实体音量键快门分发器（高优先级接入自拍倒计时状态机，退场自动注销并取消残余倒计时）
+    DisposableEffect(volumeShutterDispatcher) {
+        val unregister = volumeShutterDispatcher.registerListener(priority = 10) {
+            if (latestOpenProgress < 0.5f) {
+                return@registerListener false
+            }
+            handleShutterCommand()
+            true
+        }
+        onDispose {
+            unregister()
+            countdownJob?.cancel()
+            countdownJob = null
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+        val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val layoutMetrics = computeDualFormLayoutMetrics(
+            screenW = maxWidth,
+            screenH = maxHeight,
+            statusBarTopDp = statusBarTopDp,
+            navBarBottomDp = navBarBottomDp,
+        )
+        val isProOverlayInteractive = openProgress >= 0.5f
+
+        DualFormCameraHost(
+            cameraMode = CameraFormMode.PRO_FULLSCREEN,
+            picoOpenAnim = picoAnim,
+            proExpandAnim = proAnim,
+            session = session,
+            memories = emptyList(),
+            tactile = tactile,
+            onClose = onCollapseToPico,
+            onExpandToPro = {},
+            onCollapseToPico = onCollapseToPico,
+            onPhotoCaptured = onPhotoCaptured,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 在取景器顶部既有工业功能区周边克制融入前后镜头切换与 3s/10s 自拍倒计时微开关，
+        // 并在倒计时激活时于取景器中央以大号等宽 TechMono 显示倒数（零新 Canvas、零渐隐原语）
+        if (isProOverlayInteractive) {
+            val vfCenterYDp = layoutMetrics.proViewfinderTopDp + layoutMetrics.proViewfinderMaxHeightDp * 0.5f
+            val vfTopDp = (vfCenterYDp - layoutMetrics.proViewfinderHeightDp * 0.5f).coerceAtLeast(0.dp)
+            val dualToggleVisible = session.hasCameraPermission && session.cameraAvailable
+            val topEndInsetDp = if (dualToggleVisible) 48.dp else 10.dp
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = vfTopDp)
+                    .size(
+                        width = layoutMetrics.proViewfinderActualWidthDp,
+                        height = layoutMetrics.proViewfinderHeightDp,
+                    ),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = topEndInsetDp),
+                ) {
+                    ProLensFacingMicroSwitch(
+                        isFrontCamera = isFrontCamera,
+                        interactive = true,
+                        tactile = tactile,
+                        onToggleLensFacing = { latestOnToggleLensFacing() },
+                        modifier = Modifier.testTag(ProSelfTimerContract.TEST_TAG_LENS_SWITCH),
+                    )
+                    ProSelfTimerMicroSwitch(
+                        mode = timerMode,
+                        isCountingDown = countdownRemainingSeconds != null,
+                        interactive = true,
+                        tactile = tactile,
+                        onCycleMode = {
+                            val nextMode = timerMode.next()
+                            timerMode = nextMode
+                            if (nextMode == ProSelfTimerMode.OFF && countdownRemainingSeconds != null) {
+                                cancelCountdown(withHaptic = false)
+                            }
+                        },
+                        modifier = Modifier.testTag(ProSelfTimerContract.TEST_TAG_TIMER_SWITCH),
+                    )
+                }
+
+                val activeSec = countdownRemainingSeconds
+                if (activeSec != null && activeSec > 0) {
+                    ProSelfTimerCountdownOverlay(
+                        remainingSeconds = activeSec,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .testTag(ProSelfTimerContract.TEST_TAG_COUNTDOWN_OVERLAY),
+                    )
+                }
+            }
+
+            // 当自拍倒计时已武装（3s/10s）或正在倒数时，轻量化接管居中陶瓷快门点击以启停倒计时；
+            // 倒计时为 OFF 且未倒数时完全卸载，100% 透传给既有陶瓷快门原生交互。
+            if (timerMode != ProSelfTimerMode.OFF || countdownRemainingSeconds != null) {
+                val shutterDiameter = layoutMetrics.proShutterDiameterDp
+                val shutterTopDp = (layoutMetrics.proShutterCenterYDp - shutterDiameter * 0.5f).coerceAtLeast(0.dp)
+                val isCounting = countdownRemainingSeconds != null
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = shutterTopDp)
+                        .size(shutterDiameter)
+                        .clip(CircleShape)
+                        .testTag(ProSelfTimerContract.TEST_TAG_TIMER_SHUTTER_INTERCEPTOR)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (isCounting) {
+                                "取消自拍倒计时"
+                            } else {
+                                "启动${timerMode.badgeLabel}自拍倒计时快门"
+                            }
+                            onClick(label = if (isCounting) "取消倒计时" else "倒计时拍照") {
+                                handleShutterCommand()
+                                true
+                            }
+                        }
+                        .pointerInput(timerMode, countdownRemainingSeconds) {
+                            detectTapGestures { handleShutterCommand() }
+                        },
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -3228,6 +3457,328 @@ internal fun ProFilmStockOpticalStamp(
                 fontSize = 10.sp,
                 letterSpacing = 1.2.sp,
                 fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * `(Not Boring) Camera` 自拍倒计时档位契约（OFF → 3s → 10s → OFF）。
+ */
+enum class ProSelfTimerMode(
+    val seconds: Int,
+    val badgeLabel: String,
+    val talkBackLabel: String,
+) {
+    OFF(seconds = 0, badgeLabel = "OFF", talkBackLabel = "倒计时已关闭"),
+    THREE_SECONDS(seconds = 3, badgeLabel = "3s", talkBackLabel = "3秒自拍倒计时"),
+    TEN_SECONDS(seconds = 10, badgeLabel = "10s", talkBackLabel = "10秒自拍倒计时");
+
+    fun next(): ProSelfTimerMode = when (this) {
+        OFF -> THREE_SECONDS
+        THREE_SECONDS -> TEN_SECONDS
+        TEN_SECONDS -> OFF
+    }
+}
+
+/**
+ * 倒计时快门触发动作枚举（纯 Kotlin 契约）。
+ */
+enum class ProSelfTimerShutterAction {
+    CAPTURE_IMMEDIATELY,
+    START_COUNTDOWN,
+    CANCEL_COUNTDOWN,
+}
+
+/**
+ * `(Not Boring) Camera` 前后镜头切换与自拍倒计时纯 Kotlin 状态机契约（支持 JVM 单元测试）：
+ * - 严格每秒最多触发一次轻柔单次触觉提示（绝不密集连震）；
+ * - 倒计时进行中再次点击快门（含实体音量键快门）立即取消倒计时且不误拍。
+ */
+internal object ProSelfTimerContract {
+    const val COUNTDOWN_TICK_INTERVAL_MS: Long = 1000L
+    const val TEST_TAG_LENS_SWITCH: String = "pro_lens_facing_micro_switch"
+    const val TEST_TAG_TIMER_SWITCH: String = "pro_self_timer_micro_switch"
+    const val TEST_TAG_COUNTDOWN_OVERLAY: String = "pro_self_timer_countdown_overlay"
+    const val TEST_TAG_TIMER_SHUTTER_INTERCEPTOR: String = "pro_self_timer_shutter_interceptor"
+
+    fun resolveShutterAction(
+        mode: ProSelfTimerMode,
+        activeCountdownSeconds: Int?,
+    ): ProSelfTimerShutterAction {
+        if (activeCountdownSeconds != null && activeCountdownSeconds > 0) {
+            return ProSelfTimerShutterAction.CANCEL_COUNTDOWN
+        }
+        return if (mode.seconds > 0) {
+            ProSelfTimerShutterAction.START_COUNTDOWN
+        } else {
+            ProSelfTimerShutterAction.CAPTURE_IMMEDIATELY
+        }
+    }
+
+    fun computeCountdownSequence(mode: ProSelfTimerMode): List<Int> {
+        if (mode.seconds <= 0) return emptyList()
+        return (mode.seconds downTo 1).toList()
+    }
+
+    fun shouldTriggerCountdownTickHaptic(
+        remainingSeconds: Int,
+        lastHapticSecond: Int?,
+    ): Boolean = remainingSeconds > 0 && remainingSeconds != lastHapticSecond
+
+    fun formatLensFacingBadge(isFrontCamera: Boolean): String = if (isFrontCamera) "FRNT" else "REAR"
+}
+
+/**
+ * 极克制前后镜头切换工业微开关（`REAR` ↔ `FRNT`，零花哨图标、零新增 Canvas、零渐隐原语）：
+ * - 与取景器顶部 `24mm` / 构图线 / `3:4` 微标保持完全统一的 `20.dp` 高度、`6.dp` 圆角与黑曜石描边语言；
+ * - 配备 `48.dp` 隐形无障碍触控热区与单次机械点击反馈。
+ */
+@Composable
+internal fun ProLensFacingMicroSwitch(
+    isFrontCamera: Boolean,
+    interactive: Boolean,
+    tactile: TactileEngine,
+    onToggleLensFacing: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestOnToggle by rememberUpdatedState(onToggleLensFacing)
+    val badgeText = ProSelfTimerContract.formatLensFacingBadge(isFrontCamera)
+    val borderColor = if (isFrontCamera) {
+        ProPalette.AmberGoldHud.copy(alpha = 0.72f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
+    }
+    val textColor = if (isFrontCamera) {
+        ProPalette.AmberGoldHud
+    } else {
+        ProPalette.TopIconLight
+    }
+    val dotColor = if (isFrontCamera) {
+        ProPalette.AmberGoldHud
+    } else {
+        ProPalette.TopIconLight.copy(alpha = 0.42f)
+    }
+    val lensSemantic = remember(isFrontCamera) {
+        AppAccessibilityLabelSpec.cameraFlipLensSemantics(useFrontCamera = isFrontCamera)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = lensSemantic.contentDescription
+                lensSemantic.stateDescription?.let { stateDescription = it }
+                if (interactive) {
+                    onClick(label = lensSemantic.clickActionLabel ?: "切换前后镜头") {
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
+                        latestOnToggle()
+                        true
+                    }
+                }
+            }
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
+                detectTapGestures {
+                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
+                    latestOnToggle()
+                }
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF06070A).copy(alpha = 0.72f))
+                .border(0.6.dp, borderColor, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = badgeText,
+                color = textColor,
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                letterSpacing = 0.4.sp,
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/**
+ * 极克制自拍倒计时档位微开关（`OFF → 3s → 10s → OFF`，零花哨图标、零新增 Canvas、零渐隐原语）：
+ * - 激活 `3s` / `10s` 时点亮暖琥珀微点与描边，保持 `(Not Boring) Camera` 硬核工业秩序。
+ */
+@Composable
+internal fun ProSelfTimerMicroSwitch(
+    mode: ProSelfTimerMode,
+    isCountingDown: Boolean,
+    interactive: Boolean,
+    tactile: TactileEngine,
+    onCycleMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestOnCycle by rememberUpdatedState(onCycleMode)
+    val isArmed = mode != ProSelfTimerMode.OFF || isCountingDown
+    val borderColor = if (isArmed) {
+        ProPalette.AmberGoldHud.copy(alpha = 0.76f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
+    }
+    val textColor = if (isArmed) {
+        ProPalette.AmberGoldHud
+    } else {
+        ProPalette.TopIconLight.copy(alpha = 0.76f)
+    }
+    val dotColor = if (isArmed) {
+        ProPalette.AmberGoldHud
+    } else {
+        ProPalette.TopIconLight.copy(alpha = 0.30f)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "自拍倒计时",
+                    stateLabel = mode.talkBackLabel,
+                )
+                stateDescription = mode.talkBackLabel
+                if (interactive) {
+                    onClick(label = "切换自拍倒计时") {
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                        latestOnCycle()
+                        true
+                    }
+                }
+            }
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
+                detectTapGestures {
+                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                    latestOnCycle()
+                }
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF06070A).copy(alpha = 0.72f))
+                .border(0.6.dp, borderColor, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = mode.badgeLabel,
+                color = textColor,
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                letterSpacing = 0.4.sp,
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/**
+ * 取景器中央大号等宽 `TechMono` 自拍倒计时浮标（`tnum` + `includeFontPadding = false`）：
+ * - 零新增 Canvas、零渐隐动画原语，仅通过克制弹簧微缩动效呈现每秒倒数脉冲。
+ */
+@Composable
+internal fun ProSelfTimerCountdownOverlay(
+    remainingSeconds: Int,
+    modifier: Modifier = Modifier,
+) {
+    val popScaleAnim = remember { Animatable(1f) }
+    LaunchedEffect(remainingSeconds) {
+        popScaleAnim.snapTo(1.12f)
+        popScaleAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = 620f,
+            ),
+        )
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val s = popScaleAnim.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.86f))
+            .border(0.8.dp, ProPalette.AmberGoldHud.copy(alpha = 0.78f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 32.dp, vertical = 18.dp)
+            .semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = "自拍倒计时剩余${remainingSeconds}秒，再次点击快门取消"
+            },
+    ) {
+        Text(
+            text = remainingSeconds.toString(),
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 84.sp,
+            lineHeight = 84.sp,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = "再按快门取消",
+            color = ProPalette.AmberGoldHud.copy(alpha = 0.88f),
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            letterSpacing = 0.8.sp,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
             softWrap = false,

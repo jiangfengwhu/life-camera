@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -130,6 +133,8 @@ import java.util.Calendar
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    internal val volumeShutterDispatcher: VolumeShutterDispatcher = VolumeShutterDispatcher()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -155,11 +160,185 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = !barAppearance.useLightNavigationBarIcons
         }
         setContent {
-            LifeCameraTheme {
-                LifeCameraRoot()
+            CompositionLocalProvider(LocalVolumeShutterDispatcher provides volumeShutterDispatcher) {
+                LifeCameraTheme {
+                    LifeCameraRoot(volumeShutterDispatcher = volumeShutterDispatcher)
+                }
             }
         }
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (volumeShutterDispatcher.handleKeyEvent(
+                keyCode = event.keyCode,
+                action = event.action,
+                repeatCount = event.repeatCount,
+            )
+        ) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+}
+
+/**
+ * 实体音量键快门门控状态快照（纯 Kotlin 契约，支持 JVM 单元测试）：
+ * - 仅当相机处于活跃前台且未处于展品详情、背面文字编辑、留声语音播放或暗房相册抽屉态时，
+ *   允许拦截实体音量键触发快门；其余一切场景必须返回 `false` 透传给系统调节媒体/铃声音量。
+ */
+data class VolumeShutterGateState(
+    val isCameraActiveForeground: Boolean = false,
+    val isBacksideTextEditing: Boolean = false,
+    val isVoiceMemoPlaying: Boolean = false,
+    val isAlbumDrawerOpen: Boolean = false,
+    val isExhibitDetailOpen: Boolean = false,
+) {
+    val canInterceptVolumeShutter: Boolean
+        get() = isCameraActiveForeground &&
+            !isBacksideTextEditing &&
+            !isVoiceMemoPlaying &&
+            !isAlbumDrawerOpen &&
+            !isExhibitDetailOpen
+}
+
+/**
+ * 实体音量键分发决策结果（纯 Kotlin 契约，便于单测精准断言）。
+ */
+enum class VolumeKeyDispatchOutcome {
+    /** 非音量键或当前不在可拍摄门控态：透传给系统调节音量 */
+    PASS_THROUGH_TO_SYSTEM,
+    /** 活跃相机态下首次按下音量键：消费事件并派发快门触发信号 */
+    DISPATCH_SHUTTER,
+    /** 活跃相机态下的长按重复帧（repeatCount > 0）或抬起事件：吞掉避免弹出系统音量条，但不重复触发快门 */
+    CONSUME_WITHOUT_SHUTTER,
+}
+
+/**
+ * 轻量化实体音量键快门分发器（纯 Kotlin，支持 `MainActivity` 与 `NotBoringCameraScreen` 双向绑定）：
+ * - 拦截 `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` 的 `ACTION_DOWN`（忽略长按重复 `repeatCount > 0`）；
+ * - 支持按优先级注册监听（`NotBoringCameraScreen` 注册高优先级监听并接入倒计时状态机，
+ *   `LifeCameraRoot` 注册兜底监听以覆盖统一宿主态，单次按键最多触发一次快门）；
+ * - 非相机前台、背面文字编辑或语音留声播放态严格透传给系统调节音量，绝不劫持系统媒体音量。
+ */
+class VolumeShutterDispatcher {
+    private data class ListenerEntry(
+        val id: Long,
+        val priority: Int,
+        val onShutterTrigger: () -> Boolean,
+    )
+
+    private val lock = Any()
+    private val listeners = mutableListOf<ListenerEntry>()
+    private var nextListenerId: Long = 1L
+
+    @Volatile
+    var gateState: VolumeShutterGateState = VolumeShutterGateState()
+        private set
+
+    @Volatile
+    var dispatchedCount: Long = 0L
+        private set
+
+    fun updateGateState(
+        isCameraActiveForeground: Boolean = gateState.isCameraActiveForeground,
+        isBacksideTextEditing: Boolean = gateState.isBacksideTextEditing,
+        isVoiceMemoPlaying: Boolean = gateState.isVoiceMemoPlaying,
+        isAlbumDrawerOpen: Boolean = gateState.isAlbumDrawerOpen,
+        isExhibitDetailOpen: Boolean = gateState.isExhibitDetailOpen,
+    ) {
+        gateState = VolumeShutterGateState(
+            isCameraActiveForeground = isCameraActiveForeground,
+            isBacksideTextEditing = isBacksideTextEditing,
+            isVoiceMemoPlaying = isVoiceMemoPlaying,
+            isAlbumDrawerOpen = isAlbumDrawerOpen,
+            isExhibitDetailOpen = isExhibitDetailOpen,
+        )
+    }
+
+    fun updateGateState(next: VolumeShutterGateState) {
+        gateState = next
+    }
+
+    fun registerListener(
+        priority: Int = 0,
+        onShutterTrigger: () -> Boolean,
+    ): () -> Unit {
+        val id = synchronized(lock) {
+            val assigned = nextListenerId++
+            listeners.add(ListenerEntry(id = assigned, priority = priority, onShutterTrigger = onShutterTrigger))
+            listeners.sortByDescending { it.priority }
+            assigned
+        }
+        return {
+            synchronized(lock) {
+                listeners.removeAll { it.id == id }
+            }
+        }
+    }
+
+    fun evaluateKeyEvent(
+        keyCode: Int,
+        action: Int,
+        repeatCount: Int,
+        gate: VolumeShutterGateState = gateState,
+    ): VolumeKeyDispatchOutcome {
+        val isVolumeKey = keyCode == KEYCODE_VOLUME_UP || keyCode == KEYCODE_VOLUME_DOWN
+        if (!isVolumeKey) return VolumeKeyDispatchOutcome.PASS_THROUGH_TO_SYSTEM
+        if (!gate.canInterceptVolumeShutter) return VolumeKeyDispatchOutcome.PASS_THROUGH_TO_SYSTEM
+        return when (action) {
+            ACTION_DOWN -> {
+                if (repeatCount > 0) {
+                    VolumeKeyDispatchOutcome.CONSUME_WITHOUT_SHUTTER
+                } else {
+                    VolumeKeyDispatchOutcome.DISPATCH_SHUTTER
+                }
+            }
+            ACTION_UP -> VolumeKeyDispatchOutcome.CONSUME_WITHOUT_SHUTTER
+            else -> VolumeKeyDispatchOutcome.PASS_THROUGH_TO_SYSTEM
+        }
+    }
+
+    /**
+     * 处理实体按键事件：返回 `true` 表示事件已被相机快门消费，返回 `false` 表示透传给系统。
+     */
+    fun handleKeyEvent(
+        keyCode: Int,
+        action: Int,
+        repeatCount: Int,
+    ): Boolean {
+        return when (evaluateKeyEvent(keyCode, action, repeatCount, gateState)) {
+            VolumeKeyDispatchOutcome.PASS_THROUGH_TO_SYSTEM -> false
+            VolumeKeyDispatchOutcome.CONSUME_WITHOUT_SHUTTER -> true
+            VolumeKeyDispatchOutcome.DISPATCH_SHUTTER -> {
+                dispatchShutterTrigger()
+                true
+            }
+        }
+    }
+
+    fun dispatchShutterTrigger(): Boolean {
+        val snapshot = synchronized(lock) { listeners.toList() }
+        dispatchedCount += 1L
+        for (entry in snapshot) {
+            if (entry.onShutterTrigger()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    companion object {
+        const val KEYCODE_VOLUME_UP: Int = KeyEvent.KEYCODE_VOLUME_UP
+        const val KEYCODE_VOLUME_DOWN: Int = KeyEvent.KEYCODE_VOLUME_DOWN
+        const val ACTION_DOWN: Int = KeyEvent.ACTION_DOWN
+        const val ACTION_UP: Int = KeyEvent.ACTION_UP
+
+        val Shared: VolumeShutterDispatcher = VolumeShutterDispatcher()
+    }
+}
+
+val LocalVolumeShutterDispatcher = staticCompositionLocalOf<VolumeShutterDispatcher> {
+    VolumeShutterDispatcher.Shared
 }
 
 /**
@@ -181,7 +360,9 @@ internal object InFrameDevelopContract {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun LifeCameraRoot() {
+fun LifeCameraRoot(
+    volumeShutterDispatcher: VolumeShutterDispatcher = LocalVolumeShutterDispatcher.current,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -469,6 +650,22 @@ fun LifeCameraRoot() {
     val isPullingDown by remember { derivedStateOf { picoOpenAnim.value > 0.02f } }
     val isAlbumDrawerOpen by remember { derivedStateOf { albumDrawerAnim.value > 0.02f } }
     val dimAmountProvider = remember { { picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f } }
+
+    // 同步实体音量键快门门控：仅相机活跃前台且未处于展品详情/相册抽屉时允许拦截音量键，
+    // 退后台、进入详情页（背面编辑/留声播放）或打开暗房抽屉时自动放行透传系统音量调节。
+    LaunchedEffect(
+        volumeShutterDispatcher,
+        isAppForeground,
+        cameraMode,
+        isAlbumDrawerOpen,
+        selectedExhibitId,
+    ) {
+        volumeShutterDispatcher.updateGateState(
+            isCameraActiveForeground = isAppForeground && cameraMode != CameraFormMode.CLOSED,
+            isAlbumDrawerOpen = isAlbumDrawerOpen,
+            isExhibitDetailOpen = selectedExhibitId != null,
+        )
+    }
 
     // Android 15/16 Edge-to-Edge 暖奶油美术馆浅色默认外观：初始化锁定深炭灰系统栏图标并禁用三键导航栏对比度遮罩
     val hostView = LocalView.current
@@ -857,6 +1054,34 @@ fun LifeCameraRoot() {
         // 2. 后台非阻塞静默运行照片评级与 EXIF GPS 地点解析
         launchSilentPhotoRating(recordId, photoFile, meta)
         launchSilentLocationResolve(recordId, photoFile.absolutePath)
+    }
+
+    // 实体音量键快门兜底绑定：若未由高优先级 NotBoringCameraScreen 倒计时状态机消费，则在相机活跃前台直接触发快门
+    DisposableEffect(volumeShutterDispatcher, cameraSession, tactile, context) {
+        val unregister = volumeShutterDispatcher.registerListener(priority = 0) {
+            if (!isAppForeground || cameraMode == CameraFormMode.CLOSED || isAlbumDrawerOpen || selectedExhibitId != null) {
+                return@registerListener false
+            }
+            if (cameraSession.isCapturing || !cameraSession.hasCameraPermission || !cameraSession.cameraAvailable) {
+                return@registerListener true
+            }
+            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
+            val targetAspect = if (cameraMode == CameraFormMode.PRO_FULLSCREEN) {
+                cameraSession.proAspectRatio.ratioFloat
+            } else {
+                cameraSession.picoAspectRatio.ratioFloat
+            }
+            cameraSession.takePicture(
+                context = context,
+                scope = scope,
+                onSaved = { file -> handlePhotoCaptured(file) },
+                onError = { cameraSession.finishCapture() },
+                targetAspectRatio = targetAspect,
+                filmStyle = cameraSession.currentStyle,
+            )
+            true
+        }
+        onDispose { unregister() }
     }
 
     fun launchSilentBatchPhotoRating(items: List<Triple<String, File, CaptureSceneMeta>>) {
